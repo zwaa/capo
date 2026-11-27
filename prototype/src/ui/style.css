@@ -1674,3 +1674,9 @@ h4.sub {
     max-width: 70vw;
   }
 }
+.telegram .counsel {
+  font: 13.5px/1.45 var(--type);
+  background: #ded5c1;
+  padding: 8px 10px;
+  border-left: 3px solid var(--paper-ink);
+}

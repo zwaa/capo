@@ -622,6 +622,60 @@ describe('cards', () => {
     answer(s, c!.id, 'warn');
     expect(s.run!.warned).toContain(ours.id);
   });
+  const raise = (s: GameState, kind: 'cop' | 'grudge') => {
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind, ref: null }];
+    s.run!.queue = [];
+    stepDay(s);
+    return s.run!.queue.find((x) => x.kind === kind) ?? null;
+  };
+  it('Kearney remembers the envelope and asks for more; Ferro has a line only if we hired him', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    s.families.player.cash = 2000;
+    s.memory['kearney.paid'] = 2;
+    const c = raise(s, 'cop')!;
+    expect(c.title).toBe('Kearney is back');
+    expect(c.options[0].label).toBe('Slip him $300');
+    expect(c.advice).toBeUndefined();
+    const hired = createGame(14);
+    hired.lessons.on = false;
+    hired.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    hired.families.player.specialists.push('consigliere');
+    expect(raise(hired, 'cop')!.advice).toBeTruthy();
+  });
+  it('a roughed-up shopkeeper remembers, and a hood we bailed out takes the fall', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    const b = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    b.protectedBy = 'player';
+    s.memory[`grudge:${b.id}`] = 0;
+    s.month = 3;
+    const g = raise(s, 'grudge')!;
+    expect(g.options.map((o) => o.id)).toEqual(['smooth', 'again', 'ignore']);
+    answer(s, g.id, 'ignore');
+    expect(s.memory[`grudge:${b.id}`]).toBeUndefined();
+    // The fall guy.
+    const boss = bossOf(s, 'player');
+    const h = s.hoods.find((x) => x.family === 'player')!;
+    h.owes = true;
+    boss.status = 'jailed';
+    s.run!.queue.push({
+      id: 99,
+      kind: 'arrest',
+      day: 1,
+      title: 'x',
+      text: 'x',
+      options: [{ id: 'fall', label: 'x', hint: 'x' }],
+      ctx: { p: boss.id, h: h.id },
+      focus: null,
+    });
+    answer(s, 99, 'fall');
+    expect(boss.status).toBe('active');
+    expect(h.status).toBe('jailed');
+    expect(h.owes).toBe(false);
+  });
   it("a truce keeps both sides off each other's doors on that block", () => {
     const s = createGame(14);
     s.families.rival.notice = true;

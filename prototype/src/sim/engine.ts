@@ -204,7 +204,59 @@ function earn(s: GameState, f: FamilyId, n: number, why: string): void {
 }
 function card(s: GameState, c: Omit<Card, 'id' | 'day'>): void {
   const run = s.run!;
-  run.queue.push({ ...c, id: run.nextCardId++, day: run.day });
+  const advice = has(s, 'player', 'consigliere') ? counsel(s, c) : undefined;
+  run.queue.push({ ...c, id: run.nextCardId++, day: run.day, ...(advice ? { advice } : {}) });
+}
+const remember = (s: GameState, key: string, n = 1) => (s.memory[key] = (s.memory[key] ?? 0) + n);
+const recall = (s: GameState, key: string) => s.memory[key] ?? 0;
+
+/**
+ * Ferro's line on a big card: his read in his voice, careful first (he's a worrier), never the answer.
+ * He sees only what the card shows.
+ */
+function counsel(s: GameState, c: Omit<Card, 'id' | 'day'>): string | undefined {
+  const cash = s.families.player.cash;
+  const can = (id: string) => c.options.some((o) => o.id === id && !o.disabled);
+  switch (c.kind) {
+    case 'tipoff':
+      return can('guard') && /at once|telephone/.test(c.options[0].hint)
+        ? "It's close and it's cheap. Send them."
+        : 'Whoever we send will get there late. Warn the owner, and let him do the holding.';
+    case 'arrest':
+      return can('fall')
+        ? 'Let the boy take it. He offered, and we need the other one.'
+        : can('lawyer')
+          ? "That's what we pay the lawyer for."
+          : 'Get him out before he starts talking.';
+    case 'badnight':
+      return can('families')
+        ? "Look after the families. Everyone's watching how we treat our own."
+        : "We can't afford flowers this month. People will notice that too.";
+    case 'offer':
+      return Number(c.ctx.cost) < cash / 2
+        ? 'Fair price. Buildings outlast protection.'
+        : "We can't spare that this month. Pass, and don't feel bad about it.";
+    case 'favour':
+      return "Cheap goodwill. Take it while it's offered.";
+    case 'petition':
+      return 'Turkeys are cheaper than headlines. Breaking heads makes headlines.';
+    case 'reporter':
+      return recall(s, 'reporter.burned')
+        ? "He has a grudge now. Pay him or leave him; just don't touch him again."
+        : 'Pay him. Men who lean on reporters end up in the paper.';
+    case 'beatcop':
+      return 'Pay him. A cop who sulks is a cop who watches.';
+    case 'sitdown':
+      return 'Take the truce. Three quiet months are worth more than one door.';
+    case 'grudge':
+      return 'Make it right. A man with a cousin at the precinct is worth a hundred dollars of peace.';
+    case 'cop':
+      return recall(s, 'kearney.paid') >= 2
+        ? "He's learned we pay. Every envelope makes the next one fatter."
+        : "Pay him once. A patrolman's cheaper than a captain.";
+    default:
+      return undefined;
+  }
 }
 const newId = (s: GameState) => `j${s.nextId++}`;
 /** "Signing up Albrecht's Café" -> "signing up Albrecht's Café": lowercase the verb, not the names. */
@@ -871,6 +923,7 @@ function schedule(s: GameState): void {
     if (pf.heat >= REPORTER_HEAT && chance(s, 0.4)) add('reporter');
     if (members(s, 'player').some((p) => p.jobs.some((j) => j.kind === 'beat' && !j.stalled)) && chance(s, 0.3)) add('beatcop');
     if (s.families.rival.notice && !s.truce && contestedBlock(s) && chance(s, 0.3)) add('sitdown');
+    if (grudges(s).length && chance(s, GRUDGE_CHANCE)) add('grudge');
   }
   for (const p of s.people) if (p.plotting && p.status === 'active') add('defect', p.id, 6, 22);
   // Informants: rival moves against us get tipped off a few days early.
@@ -1150,16 +1203,34 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       if (!b) return;
       card(s, {
         kind: 'cop',
-        title: 'A patrolman is asking questions',
-        text: pick(s, [
-          `Patrolman Kearney has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
-          `Patrolman Kearney has taken to standing outside ${b.name} at closing time, rocking on his heels and counting who comes out.`,
-          `Patrolman Kearney asked the owner of ${b.name} who his friends are. Then he asked again, slower.`,
-          `Patrolman Kearney has been asking the kids on ${streetOf(b)} who pays for their sodas.`,
-        ]),
+        title: recall(s, 'kearney.paid') ? 'Kearney is back' : 'A patrolman is asking questions',
+        text: recall(s, 'kearney.paid')
+          ? pick(s, [
+              `Patrolman Kearney is back at ${b.name}. Last time's envelope must be spent: he's pricing new shoes.`,
+              `Kearney stopped by ${b.name} and mentioned, to nobody in particular, that the cost of living is something terrible.`,
+            ])
+          : recall(s, 'kearney.complained')
+            ? `Patrolman Kearney is at ${b.name} again, with his notebook and a new friend from the precinct. He remembers you.`
+            : pick(s, [
+                `Patrolman Kearney has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
+                `Patrolman Kearney has taken to standing outside ${b.name} at closing time, rocking on his heels and counting who comes out.`,
+                `Patrolman Kearney asked the owner of ${b.name} who his friends are. Then he asked again, slower.`,
+                `Patrolman Kearney has been asking the kids on ${streetOf(b)} who pays for their sodas.`,
+              ]),
         options: [
-          { id: 'bribe', label: 'Slip him $200', hint: 'Heat −6', disabled: pf.cash < 200 },
-          { id: 'lean', label: 'Lean on him', hint: 'He might back off. He might complain to the captain.' },
+          {
+            id: 'bribe',
+            label: `Slip him $${kearneyPrice(s)}`,
+            hint: recall(s, 'kearney.paid') ? 'Heat −6. He got more expensive' : 'Heat −6',
+            disabled: pf.cash < kearneyPrice(s),
+          },
+          {
+            id: 'lean',
+            label: 'Lean on him',
+            hint: recall(s, 'kearney.complained')
+              ? 'Last time he went to the captain'
+              : 'He might back off. He might complain to the captain.',
+          },
           { id: 'ignore', label: 'Ignore him', hint: 'He might be nobody. He might be the start of a raid.' },
         ],
         ctx: { b: b.id },
@@ -1181,6 +1252,32 @@ function fire(s: GameState, ev: ScheduledEvent): void {
         ],
         ctx: { b: still.id },
         focus: still,
+      });
+      return;
+    }
+    case 'grudge': {
+      const b = pick(s, grudges(s));
+      if (!b) return;
+      card(s, {
+        kind: 'grudge',
+        title: `The owner of ${b.name} remembers`,
+        text: pick(s, [
+          `The owner of ${b.name}, the one your people roughed up, has a cousin at the precinct. The cousin has been asking about you.`,
+          `The owner of ${b.name} still pays, but he's been telling anyone who'll listen what your boys did to him. Lately that includes a man from the Ledger.`,
+          `The owner of ${b.name} has had his window fixed and his nerve back. He says next time he'll call the police, and he says it loudly.`,
+        ]),
+        options: [
+          {
+            id: 'smooth',
+            label: `Make it right ($${PROMISE_COST})`,
+            hint: 'An apology with an envelope: goodwill on the block, and it ends here',
+            disabled: pf.cash < PROMISE_COST,
+          },
+          { id: 'again', label: 'Remind him', hint: 'More fear, more heat, and he remembers that too' },
+          { id: 'ignore', label: 'Let him talk', hint: 'His cousin talks too: HQ heat' },
+        ],
+        ctx: { b: b.id },
+        focus: b,
       });
       return;
     }
@@ -1241,18 +1338,24 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       const hq = bossOf(s, 'player');
       card(s, {
         kind: 'reporter',
-        title: 'A reporter is asking questions',
-        text: pick(s, [
-          'A reporter from the Evening Ledger has been asking about the Russo family: who pays whom, and who drives the black sedan.',
-          'A young man from the Evening Ledger with a notebook and very clean shoes has been buying drinks for your cousins. He listens more than he drinks.',
-          "The Ledger's crime man has your name in a notebook, and the name of your café. He wants a quote. He'll print one either way.",
-        ]),
+        title: recall(s, 'reporter.paid') || recall(s, 'reporter.burned') ? 'Walt Emery again' : 'A reporter is asking questions',
+        text: recall(s, 'reporter.burned')
+          ? 'Walt Emery of the Evening Ledger is back on his feet, with a cane and a grudge. He has been to the courthouse twice this week.'
+          : recall(s, 'reporter.paid')
+            ? 'Walt Emery of the Evening Ledger enjoyed your hospitality last time. He has a new story, and the same thirst.'
+            : pick(s, [
+                'Walt Emery of the Evening Ledger has been asking about the Russo family: who pays whom, and who drives the black sedan.',
+                'Walt Emery, a young man from the Evening Ledger with very clean shoes, has been buying drinks for your cousins. He listens more than he drinks.',
+                "Walt Emery, the Ledger's crime man, has your name in a notebook, and the name of your café. He wants a quote. He'll print one either way.",
+              ]),
         options: [
           {
             id: 'drink',
-            label: `A drink and an envelope ($${DRINK_COST})`,
-            hint: 'The story softens: HQ heat down',
-            disabled: pf.cash < DRINK_COST,
+            label: `A drink and an envelope ($${reporterPrice(s)})`,
+            hint: recall(s, 'reporter.paid')
+              ? 'The story softens: HQ heat down. He costs more each time'
+              : 'The story softens: HQ heat down',
+            disabled: pf.cash < reporterPrice(s),
           },
           { id: 'scare', label: 'Have someone lean on him', hint: "Usually works. When it doesn't, it makes the front page" },
           { id: 'ignore', label: 'Let him write', hint: 'A story runs: HQ heat up a little' },
@@ -2156,11 +2259,23 @@ function tipoff(s: GameState, r: Person, j: Job): void {
 /** One of ours picked up in a raid: the lawyer, the desk sergeant, or leave him. */
 function arrested(s: GameState, p: Person, b: Building): void {
   const lawyer = has(s, 'player', 'lawyer');
+  const debtor = s.hoods.find((h) => h.family === 'player' && h.owes && h.status === 'active');
   card(s, {
     kind: 'arrest',
     title: `${first(p)} has been arrested`,
-    text: `${label(p)} was picked up in the raid on ${b.name}. Their jobs stop until they're out.`,
+    text: `${label(p)} was picked up in the raid on ${b.name}. Their jobs stop until they're out.${
+      debtor ? ` ${hoodFirst(debtor)}, who you bailed out once, says he'll swear it was all his.` : ''
+    }`,
     options: [
+      ...(debtor
+        ? [
+            {
+              id: 'fall',
+              label: `Let ${hoodFirst(debtor)} take the fall`,
+              hint: `${first(p)} walks; ${hoodFirst(debtor)} does two months. The debt is paid`,
+            },
+          ]
+        : []),
       ...(lawyer ? [{ id: 'lawyer', label: `Send ${SPECIALISTS.lawyer.name}`, hint: 'Out by morning, no questions' }] : []),
       {
         id: 'sergeant',
@@ -2171,7 +2286,7 @@ function arrested(s: GameState, p: Person, b: Building): void {
       { id: 'replan', label: 'Change of Plans', hint: 'Work round him', disabled: s.run!.changesLeft <= 0 },
       { id: 'carry', label: 'Leave him to it', hint: 'Back next month' },
     ],
-    ctx: { p: p.id },
+    ctx: { p: p.id, h: debtor?.id ?? '' },
     focus: b,
   });
 }
@@ -2201,6 +2316,17 @@ function badNight(s: GameState, text: string, at: { x: number; y: number }): voi
     ctx: { x: at.x, y: at.y },
     focus: at,
   });
+}
+
+/** What Kearney and the reporter cost: more every time they've been paid. */
+const kearneyPrice = (s: GameState) => 200 + 50 * recall(s, 'kearney.paid');
+const reporterPrice = (s: GameState) => DRINK_COST + 75 * recall(s, 'reporter.paid');
+/** Places whose owners we roughed up a while ago and who still pay us: where a grudge can surface. */
+function grudges(s: GameState): Building[] {
+  return Object.entries(s.memory)
+    .filter(([k, m]) => k.startsWith('grudge:') && s.month - m >= GRUDGE_AFTER)
+    .map(([k]) => building(s, k.slice('grudge:'.length)))
+    .filter((b): b is Building => !!b && holder(b) === 'player');
 }
 
 /** Shops near us in money trouble: the ones a buy-out offer can come from. */
@@ -2381,6 +2507,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       if (optionId === 'lean') {
         addHeat(s, 'player', 8, `Shopkeeper roughed up at ${b.name}`, b);
         roughed(s, 'player', b);
+        s.memory[`grudge:${b.id}`] = s.month;
         signUp(s, b, p, 'quiet');
       } else if (optionId === 'sweeten') {
         spend(s, 'player', 100, `Sweetener for ${b.name}`);
@@ -2390,11 +2517,18 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
     }
     case 'cop': {
       if (optionId === 'bribe') {
-        spend(s, 'player', 200, 'Patrolman Kearney');
+        spend(s, 'player', kearneyPrice(s), 'Patrolman Kearney');
         addHeat(s, 'player', -6, 'Patrolman Kearney paid off');
+        remember(s, 'kearney.paid');
       } else if (optionId === 'lean') {
-        if (chance(s, 0.5)) addHeat(s, 'player', -3, 'Patrolman Kearney scared off');
-        else addHeat(s, 'player', 12, 'Patrolman Kearney complained to the captain');
+        // He's slower to scare the second time.
+        if (chance(s, recall(s, 'kearney.complained') ? 0.3 : 0.5)) {
+          addHeat(s, 'player', -3, 'Patrolman Kearney scared off');
+          remember(s, 'kearney.scared');
+        } else {
+          addHeat(s, 'player', 12, 'Patrolman Kearney complained to the captain');
+          remember(s, 'kearney.complained');
+        }
       } else if (b && b.owner === 'player' && b.racket && chance(s, 0.4)) {
         b.raided = true;
         addHeat(s, 'player', 4, `Kearney's raid on ${b.name}`, b);
@@ -2432,6 +2566,24 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       } else fam.liquor = Math.max(0, fam.liquor - 20);
       break;
     }
+    case 'grudge': {
+      if (!b) break;
+      if (optionId === 'smooth') {
+        spend(s, 'player', PROMISE_COST, `Making it right with ${b.name}`);
+        addMood(s, 'player', b, 'goodwill', 6, `Made it right with ${b.name}`);
+        delete s.memory[`grudge:${b.id}`];
+        log(s, `The owner of ${b.name} took the envelope and the apology.`, 'player');
+      } else if (optionId === 'again') {
+        roughed(s, 'player', b);
+        addHeat(s, 'player', 6, `${b.name}'s owner reminded`, b);
+        if (chance(s, COWED)) delete s.memory[`grudge:${b.id}`];
+        else s.memory[`grudge:${b.id}`] = s.month;
+      } else {
+        addHeat(s, 'player', 5, `${b.name}'s owner talking to the police`);
+        delete s.memory[`grudge:${b.id}`];
+      }
+      break;
+    }
     case 'tipoff': {
       if (optionId === 'guard' && p && b) {
         const r = reach(s, p.id);
@@ -2451,7 +2603,17 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
     }
     case 'arrest': {
       if (!p || p.status !== 'jailed') break;
-      if (optionId === 'lawyer' || optionId === 'sergeant') {
+      const debtor = hood(s, String(c.ctx.h ?? ''));
+      if (optionId === 'fall' && debtor) {
+        debtor.status = 'jailed';
+        debtor.recover = 2;
+        debtor.owes = false;
+        debtor.loyalty = Math.min(100, debtor.loyalty + 10);
+        p.status = 'active';
+        p.recover = 0;
+        allocate(s, 'player');
+        log(s, `${hoodFirst(debtor)} swore it was all his. ${first(p)} walked out.`, 'player');
+      } else if (optionId === 'lawyer' || optionId === 'sergeant') {
         if (optionId === 'sergeant') {
           spend(s, 'player', SERGEANT_COST, `The desk sergeant, for ${first(p)}`);
           addHeat(s, 'player', 3, 'A desk sergeant paid');
@@ -2511,11 +2673,14 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
     }
     case 'reporter': {
       if (optionId === 'drink') {
-        spend(s, 'player', DRINK_COST, 'A reporter, refreshed');
+        spend(s, 'player', reporterPrice(s), 'Walt Emery, refreshed');
         addHeat(s, 'player', -6, 'The Ledger softened its story');
+        remember(s, 'reporter.paid');
       } else if (optionId === 'scare') {
-        if (chance(s, 0.6)) addHeat(s, 'player', -4, 'The Ledger dropped the story');
+        // A man who's been hurt once doesn't scare.
+        if (!recall(s, 'reporter.burned') && chance(s, 0.6)) addHeat(s, 'player', -4, 'The Ledger dropped the story');
         else {
+          remember(s, 'reporter.burned');
           addHeat(s, 'player', 10, 'A reporter leaned on, and it made the front page');
           story(
             s,
@@ -2588,6 +2753,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
         h.status = 'active';
         h.recover = 0;
         h.loyalty = Math.min(100, h.loyalty + 10);
+        h.owes = true;
         if (p.role === 'lt') p.authority = Math.min(100, p.authority + 3);
         log(s, `${hoodFirst(h)} is out, and grateful.`, 'player');
       } else {
@@ -2875,6 +3041,11 @@ const RESENT_GOODWILL = 15;
 const OFFER_CHANCE = 0.5;
 /** ...and at this share of the usual price: a bargain, but not a windfall. */
 const OFFER_PRICE = 0.8;
+/** A roughed-up shopkeeper's grudge can surface this many months later. */
+const GRUDGE_AFTER = 2;
+/** ...with this chance a month; and a second reminder ends it this often (he's cowed). */
+const GRUDGE_CHANCE = 0.25;
+const COWED = 0.5;
 /** HQ heat that brings a reporter round. */
 const REPORTER_HEAT = 15;
 

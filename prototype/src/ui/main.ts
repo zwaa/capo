@@ -105,7 +105,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v12';
+const SAVE_KEY = 'capo-slice-v13';
 const SPEEDS = [0, 1100, 550, 220];
 
 interface Hot {
@@ -705,6 +705,7 @@ const KIND: Record<Card['kind'], string> = {
   reporter: 'A visitor',
   beatcop: 'A private word',
   sitdown: 'A message',
+  grudge: 'From the street',
 };
 
 function renderCard(c: Card): string {
@@ -713,6 +714,7 @@ function renderCard(c: Card): string {
     <div class="kind ${alarm ? 'alarm' : ''}"><span>${KIND[c.kind]}</span><span>Day ${c.day}, ${esc(monthName(s.month))}</span></div>
     <h2 id="card-title">${esc(c.title)}</h2>
     <p>${esc(c.text)}</p>
+    ${c.advice ? `<p class="counsel"><b>${esc(SPECIALISTS.consigliere.name.split(' ').at(-1)!)}:</b> ${esc(c.advice)}</p>` : ''}
     <div class="opts">${c.options.map((o) => `<button class="opt" data-card="${c.id}" data-opt="${o.id}" ${o.disabled ? 'disabled' : ''}><b>${esc(o.label)}</b><small>${esc(o.hint)}</small></button>`).join('')}</div>
   </div>`;
 }

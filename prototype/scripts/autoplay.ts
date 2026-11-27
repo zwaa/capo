@@ -78,6 +78,8 @@ export function autoplay(seed: number, verbose = false, random = false, lessons 
     'guard',
     'lawyer',
     'sergeant',
+    'fall',
+    'smooth',
     'families',
     'promise',
     'drink',
@@ -96,7 +98,12 @@ export function autoplay(seed: number, verbose = false, random = false, lessons 
       if (r === 'card') {
         const c = s.run!.queue[0];
         const opts = c.options.filter((o) => !o.disabled && o.id !== 'replan');
-        const o = random ? opts[Math.floor(rand(pick) * opts.length)] : (opts.find((x) => prefs.includes(x.id)) ?? opts[0]);
+        // Prefer the usual answers, but stop paying envelopes once they get greedy (they rise every time).
+        const dear = (x: { id: string; label: string }) =>
+          ['bribe', 'drink'].includes(x.id) && Number(/\$(\d+)/.exec(x.label)?.[1] ?? 0) > 300;
+        const o = random
+          ? opts[Math.floor(rand(pick) * opts.length)]
+          : (opts.find((x) => prefs.includes(x.id) && !dear(x)) ?? opts.find((x) => !dear(x)) ?? opts[0]);
         answer(s, c.id, o.id);
       }
     }
