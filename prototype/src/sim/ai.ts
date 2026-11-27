@@ -130,7 +130,8 @@ export function planFamily(s: GameState, f: FamilyId): void {
   // Once at odds, now and then lean on one of theirs: pressure, not shooting.
   if (aggressive) {
     const r = runner(s, f, 'protection');
-    for (const b of near(protectedBy(s, foe)).slice(0, LEANS_PER_MONTH)) {
+    const truce = (b: { x: number; y: number }) => !!s.truce && blockId(b) === s.truce.block;
+    for (const b of near(protectedBy(s, foe).filter((x) => !truce(x))).slice(0, LEANS_PER_MONTH)) {
       if ((fam.provoked > 0 || chance(s, LEAN_CHANCE)) && !r.jobs.some((j) => j.target === b.id))
         r.jobs.push(blankJob(id(), 'signup', b.id, 'firm'));
     }
@@ -148,7 +149,10 @@ export function planFamily(s: GameState, f: FamilyId): void {
   if (forSale[0] && owned(s, f).length < cap && (f === 'player' || chance(s, 0.25))) oneOff('buy', forSale[0].id);
   // Real violence only while provoked: after we hurt his people or took or wrecked his property.
   if (fam.provoked >= TAKEOVER_ANGER && f === 'rival' && fam.cash > 1200 && chance(s, 0.35)) {
-    const prize = near(owned(s, foe), acq)[0];
+    const prize = near(
+      owned(s, foe).filter((x) => !s.truce || blockId(x) !== s.truce.block),
+      acq,
+    )[0];
     if (prize) oneOff('takeover', prize.id, 'loud');
   }
   const bare = owned(s, f).find((b) => !b.racket);

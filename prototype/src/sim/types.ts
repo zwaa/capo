@@ -191,7 +191,25 @@ export interface CardOption {
   disabled?: boolean;
 }
 
-export type CardKind = 'hothead' | 'shopkeeper' | 'fight' | 'cop' | 'tail' | 'emergency' | 'betrayal' | 'offer' | 'bail' | 'snitch';
+export type CardKind =
+  | 'hothead'
+  | 'shopkeeper'
+  | 'fight'
+  | 'cop'
+  | 'tail'
+  | 'emergency'
+  | 'betrayal'
+  | 'offer'
+  | 'bail'
+  | 'snitch'
+  | 'tipoff'
+  | 'arrest'
+  | 'badnight'
+  | 'favour'
+  | 'petition'
+  | 'reporter'
+  | 'beatcop'
+  | 'sitdown';
 
 export interface Card {
   id: number;
@@ -206,7 +224,7 @@ export interface Card {
 
 export interface ScheduledEvent {
   day: number;
-  kind: 'cop' | 'tail' | 'tip' | 'defect' | 'offer' | 'bail' | 'snitch';
+  kind: 'cop' | 'tail' | 'tip' | 'defect' | 'offer' | 'bail' | 'snitch' | 'favour' | 'petition' | 'reporter' | 'beatcop' | 'sitdown';
   ref: string | null;
 }
 
@@ -223,6 +241,8 @@ export interface MonthRun {
   hqRaided: FamilyId[];
   /** Things that happened to us this month that go on the desk at month end. */
   notices: Notice[];
+  /** Places and people we warned after a tip-off: they hold out better this month. */
+  warned: string[];
 }
 
 export interface NewsItem {
@@ -312,6 +332,8 @@ export interface GameState {
   candidates: number[];
   lessons: { on: boolean; index: number };
   stats: Stats;
+  /** A truce with Calloway over one block, until the start of a month: neither side leans on the other's doors there. */
+  truce: { block: string; until: number } | null;
   /** The boss's desk: what last month left to deal with (rebuilt at each month end). */
   notices: Notice[];
   /** Last month's briefing (null before the first month ends), and the last few months in numbers. */

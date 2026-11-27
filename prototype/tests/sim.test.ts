@@ -3,6 +3,7 @@ import { autoplay } from '../scripts/autoplay';
 import { planFamily } from '../src/sim/ai';
 import {
   addHeat,
+  answer,
   addJob,
   addMood,
   desk,
@@ -595,6 +596,44 @@ describe('the briefing', () => {
     expect(second.advice.some((a) => a.text.includes('two months running'))).toBe(true);
     // Options, never orders: every line he gives is his view, and the facts stay facts.
     expect(second.facts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('cards', () => {
+  it('a tip-off offers to guard the place, warn the owner, change plans or let him come', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.families.rival.notice = true;
+    const ours = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    ours.protectedBy = 'player';
+    const dutch = s.people.find((x) => x.family === 'rival' && x.role === 'lt')!;
+    const j = blankJob('jtip', 'signup', ours.id);
+    dutch.jobs.unshift(j);
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind: 'tip', ref: j.id }];
+    let c = null;
+    for (let n = 0; n < 5 && !c; n++) {
+      stepDay(s);
+      c = s.run!.queue.find((x) => x.kind === 'tipoff') ?? null;
+      if (!c) s.run!.queue = [];
+    }
+    expect(c).not.toBeNull();
+    expect(c!.options.map((o) => o.id)).toEqual(['guard', 'warn', 'replan', 'carry']);
+    answer(s, c!.id, 'warn');
+    expect(s.run!.warned).toContain(ours.id);
+  });
+  it("a truce keeps both sides off each other's doors on that block", () => {
+    const s = createGame(14);
+    s.families.rival.notice = true;
+    s.families.rival.provoked = 2;
+    const theirs = s.buildings.find((x) => x.protectedBy === 'rival' && !x.owner)!;
+    const mine = s.buildings.find((x) => blockId(x) === blockId(theirs) && !x.owner && !x.protectedBy);
+    if (mine) mine.protectedBy = 'player';
+    s.truce = { block: blockId(theirs), until: s.month + 3 };
+    planFamily(s, 'rival');
+    planFamily(s, 'player');
+    const onTruce = s.people.flatMap((x) => x.jobs).filter((x) => x.kind === 'signup' && [theirs.id, mine?.id].includes(x.target ?? ''));
+    expect(onTruce).toEqual([]);
   });
 });
 

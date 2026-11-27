@@ -105,7 +105,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v11';
+const SAVE_KEY = 'capo-slice-v12';
 const SPEEDS = [0, 1100, 550, 220];
 
 interface Hot {
@@ -697,10 +697,18 @@ const KIND: Record<Card['kind'], string> = {
   offer: 'A business proposition',
   bail: 'Telephone call',
   snitch: 'A private word',
+  tipoff: 'Word on the street',
+  arrest: 'Telephone call',
+  badnight: 'Urgent',
+  favour: 'From the street',
+  petition: 'From the street',
+  reporter: 'A visitor',
+  beatcop: 'A private word',
+  sitdown: 'A message',
 };
 
 function renderCard(c: Card): string {
-  const alarm = c.kind === 'fight' || c.kind === 'emergency';
+  const alarm = c.kind === 'fight' || c.kind === 'emergency' || c.kind === 'tipoff' || c.kind === 'arrest' || c.kind === 'badnight';
   return `<div class="paper telegram" role="dialog" aria-modal="true" aria-labelledby="card-title">
     <div class="kind ${alarm ? 'alarm' : ''}"><span>${KIND[c.kind]}</span><span>Day ${c.day}, ${esc(monthName(s.month))}</span></div>
     <h2 id="card-title">${esc(c.title)}</h2>

@@ -207,6 +207,8 @@ function card(s: GameState, c: Omit<Card, 'id' | 'day'>): void {
   run.queue.push({ ...c, id: run.nextCardId++, day: run.day });
 }
 const newId = (s: GameState) => `j${s.nextId++}`;
+/** "Signing up Albrecht's Café" -> "signing up Albrecht's Café": lowercase the verb, not the names. */
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const runnerOf = (s: GameState, job: Job) => s.people.find((p) => p.jobs.includes(job));
 
 /** Anyone who can be on a job: a hood, or the runner themselves. */
@@ -720,6 +722,7 @@ export function startMonth(s: GameState): void {
     news: [],
     hqRaided: [],
     notices: [],
+    warned: [],
   };
   for (const f of ['player', 'rival'] as const) {
     allocate(s, f);
@@ -858,9 +861,16 @@ function schedule(s: GameState): void {
     .find((j) => j.kind === 'supply' && j.hoods);
   if (supply && chance(s, has(s, 'player', 'mechanic') ? 0.25 : 0.5)) add('tail');
   if (s.month > 0) {
-    const n = int(s, 1, 2);
-    for (let i = 0; i < n; i++)
-      add(pick(s, s.families.rival.notice ? (['offer', 'bail', 'snitch'] as const) : (['offer', 'bail'] as const)));
+    // Cards come from the situation, not a timer: each needs something on the street to prompt it.
+    const ours = allBlocks(s).filter((id) => blockBuildings(s, id).some((b) => holder(b) === 'player'));
+    if (squeezed(s).length && chance(s, OFFER_CHANCE)) add('offer');
+    if (s.hoods.some((h) => h.family === 'player' && h.status === 'active') && chance(s, 0.1 + hottestHeld(s, 'player') / 200)) add('bail');
+    if (s.families.rival.notice && talkers(s).length && chance(s, 0.35)) add('snitch');
+    if (ours.some((id) => moodOf(s, 'player', id).goodwill >= LIKED_ASKS) && chance(s, 0.4)) add('favour');
+    if (ours.some((id) => resentful(s, id)) && chance(s, 0.5)) add('petition');
+    if (pf.heat >= REPORTER_HEAT && chance(s, 0.4)) add('reporter');
+    if (members(s, 'player').some((p) => p.jobs.some((j) => j.kind === 'beat' && !j.stalled)) && chance(s, 0.3)) add('beatcop');
+    if (s.families.rival.notice && !s.truce && contestedBlock(s) && chance(s, 0.3)) add('sitdown');
   }
   for (const p of s.people) if (p.plotting && p.status === 'active') add('defect', p.id, 6, 22);
   // Informants: rival moves against us get tipped off a few days early.
@@ -1022,7 +1032,7 @@ function personality(s: GameState, p: Person, j: Job): void {
       card(s, {
         kind: 'hothead',
         title: `${first(p)} wants to make an example`,
-        text: `${label(p)} sends word about the ${jobTitle(s, j).toLowerCase()} job: "Quiet don't work in this neighbourhood, boss. Let me do this my way." Everyone knows what his way is.`,
+        text: `${label(p)} sends word about the ${lowerFirst(jobTitle(s, j))} job: "Quiet don't work in this neighbourhood, boss. Let me do this my way." Everyone knows what his way is.`,
         options: [
           { id: 'leash', label: 'Let him off the leash', hint: 'Posture becomes Loud: faster, stronger, much more heat' },
           { id: 'rein', label: 'Rein him in', hint: `${first(p)} loses face with his crew (Authority −8) and resents it` },
@@ -1073,13 +1083,7 @@ function raids(s: GameState): void {
     const there = active(s, b.owner).find((p) => p.x === b.x && p.y === b.y);
     if (there && chance(s, has(s, b.owner, 'lawyer') ? 0.2 : 0.4)) {
       arrest(s, there);
-      if (mine)
-        emergency(
-          s,
-          `${first(there)} has been arrested`,
-          `${label(there)} was picked up in the raid on ${b.name}. Their jobs stop until they're out.`,
-          b,
-        );
+      if (mine) arrested(s, there, b);
       else rivalRespond(s);
     }
   }
@@ -1147,7 +1151,12 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       card(s, {
         kind: 'cop',
         title: 'A patrolman is asking questions',
-        text: `Patrolman Kearney has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
+        text: pick(s, [
+          `Patrolman Kearney has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
+          `Patrolman Kearney has taken to standing outside ${b.name} at closing time, rocking on his heels and counting who comes out.`,
+          `Patrolman Kearney asked the owner of ${b.name} who his friends are. Then he asked again, slower.`,
+          `Patrolman Kearney has been asking the kids on ${streetOf(b)} who pays for their sodas.`,
+        ]),
         options: [
           { id: 'bribe', label: 'Slip him $200', hint: 'Heat −6', disabled: pf.cash < 200 },
           { id: 'lean', label: 'Lean on him', hint: 'He might back off. He might complain to the captain.' },
@@ -1175,17 +1184,144 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       });
       return;
     }
+    case 'favour': {
+      const id = allBlocks(s)
+        .filter((x) => blockBuildings(s, x).some((b) => holder(b) === 'player') && moodOf(s, 'player', x).goodwill >= LIKED_ASKS)
+        .sort((a, b) => moodOf(s, 'player', b).goodwill - moodOf(s, 'player', a).goodwill)[0];
+      if (!id) return;
+      const home = pick(s, blockBuildings(s, id));
+      const street = streetOf(home);
+      const asks = [
+        `A widow at ${home.name} is three weeks behind on the rent, and the landlord has the bailiffs coming Thursday. The neighbours say you look after your own.`,
+        `A mother on ${street} came by with her hat in her hands: her boy owes $40 to a card game that isn't yours, and they've stopped asking nicely.`,
+        `The grocer on ${street} says the ice company cut him off over one late payment. His stock is spoiling on the shelves.`,
+        `The super at ${home.name} says the coal man won't deliver to the building any more. There are children on the fourth floor.`,
+      ];
+      card(s, {
+        kind: 'favour',
+        title: `A favour asked on ${street}`,
+        text: pick(s, asks),
+        options: [
+          { id: 'help', label: `Pay it ($${FAVOUR_COST})`, hint: 'Goodwill on the block', disabled: pf.cash < FAVOUR_COST },
+          { id: 'word', label: 'Have a word with someone', hint: 'Fixed for free: more fear than gratitude, and a little heat' },
+          { id: 'ignore', label: 'Not our business', hint: 'The block remembers who it asked' },
+        ],
+        ctx: { block: id },
+        focus: blockCentre(s, id),
+      });
+      return;
+    }
+    case 'petition': {
+      const id = allBlocks(s).find((x) => blockBuildings(s, x).some((b) => holder(b) === 'player') && resentful(s, x));
+      if (!id) return;
+      card(s, {
+        kind: 'petition',
+        title: `Talk of a petition on ${streetOf(blockCentre(s, id))}`,
+        text: pick(s, [
+          `Shopkeepers on ${blockName(s, id)} have been meeting in the back of St. Casimir's. Someone has been taking minutes.`,
+          `A barber on ${blockName(s, id)} is collecting signatures. He says it's about the streetlamps. It is not about the streetlamps.`,
+          `The shopkeepers on ${blockName(s, id)} have hired a lawyer between them. They pay us, and they hate it.`,
+        ]),
+        options: [
+          { id: 'break', label: 'Break it up', hint: 'They stay afraid. More fear, less goodwill, and heat on the block' },
+          {
+            id: 'promise',
+            label: `Send a turkey and a promise ($${PROMISE_COST})`,
+            hint: 'Goodwill, a little less fear',
+            disabled: pf.cash < PROMISE_COST,
+          },
+          { id: 'let', label: 'Let them talk', hint: 'Maybe they lose their nerve. Maybe they go to the papers' },
+        ],
+        ctx: { block: id },
+        focus: blockCentre(s, id),
+      });
+      return;
+    }
+    case 'reporter': {
+      const hq = bossOf(s, 'player');
+      card(s, {
+        kind: 'reporter',
+        title: 'A reporter is asking questions',
+        text: pick(s, [
+          'A reporter from the Evening Ledger has been asking about the Russo family: who pays whom, and who drives the black sedan.',
+          'A young man from the Evening Ledger with a notebook and very clean shoes has been buying drinks for your cousins. He listens more than he drinks.',
+          "The Ledger's crime man has your name in a notebook, and the name of your café. He wants a quote. He'll print one either way.",
+        ]),
+        options: [
+          {
+            id: 'drink',
+            label: `A drink and an envelope ($${DRINK_COST})`,
+            hint: 'The story softens: HQ heat down',
+            disabled: pf.cash < DRINK_COST,
+          },
+          { id: 'scare', label: 'Have someone lean on him', hint: "Usually works. When it doesn't, it makes the front page" },
+          { id: 'ignore', label: 'Let him write', hint: 'A story runs: HQ heat up a little' },
+        ],
+        ctx: {},
+        focus: { x: hq.homeX, y: hq.homeY },
+      });
+      return;
+    }
+    case 'beatcop': {
+      const j = members(s, 'player')
+        .flatMap((p) => p.jobs)
+        .find((x) => x.kind === 'beat' && !x.stalled && x.target);
+      if (!j) return;
+      const id = j.target!;
+      card(s, {
+        kind: 'beatcop',
+        title: 'The beat cop wants more',
+        text: pick(s, [
+          `Officer Dunne, who walks ${blockName(s, id)}, says the envelope is light. His sergeant has been asking where he eats lunch.`,
+          `The cop on ${blockName(s, id)} has a new baby and a new opinion about what looking the other way is worth.`,
+        ]),
+        options: [
+          {
+            id: 'more',
+            label: `Fatten it this once ($${BEAT_MORE})`,
+            hint: 'He keeps looking the other way',
+            disabled: pf.cash < BEAT_MORE,
+          },
+          { id: 'refuse', label: "A deal's a deal", hint: 'He makes a point of noticing things for a while: heat on the block' },
+        ],
+        ctx: { block: id },
+        focus: blockCentre(s, id),
+      });
+      return;
+    }
+    case 'sitdown': {
+      const id = contestedBlock(s);
+      if (!id) return;
+      card(s, {
+        kind: 'sitdown',
+        title: 'Calloway wants a sit-down',
+        text: `A message from Big Jim: he'd like to sit down about ${blockName(s, id)} before somebody gets hurt. Neutral ground, the back room of a church hall, no guns.`,
+        options: [
+          {
+            id: 'split',
+            label: `Agree to split it (${TRUCE_MONTHS} months)`,
+            hint: "Each keeps what he holds there; neither leans on the other's doors. Breaking it is war",
+          },
+          { id: 'demand', label: 'Tell him to pull out of it', hint: 'He might give up a door there. He might take it badly' },
+          { id: 'refuse', label: 'No deal', hint: 'He takes it badly' },
+        ],
+        ctx: { block: id },
+        focus: blockCentre(s, id),
+      });
+      return;
+    }
     case 'offer': {
-      const b = pick(
-        s,
-        s.buildings.filter((x) => !isHome(x) && x.owner === null && x.protectedBy !== 'rival'),
-      );
+      const b = pick(s, squeezed(s));
       if (!b) return;
-      const cost = Math.round(price(b, 'player') * 0.6);
+      const cost = Math.round(price(b, 'player') * OFFER_PRICE);
       card(s, {
         kind: 'offer',
         title: 'A shopkeeper in trouble',
-        text: `The owner of ${b.name} is behind on his loans to some very impatient people. He'll sign the place over for $${cost} if you square his debts.`,
+        text: pick(s, [
+          `The owner of ${b.name} is behind on his loans to some very impatient people. He'll sign the place over for $${cost} if you square his debts.`,
+          `${b.name} is going under: the bank wants its money by Friday. The owner would rather sell to you for $${cost} than to the bank for nothing.`,
+          `The owner of ${b.name} wants out of the city: his wife's people have a farm upstate. $${cost} and the keys are yours.`,
+        ]),
         options: [
           { id: 'buy', label: `Buy him out ($${cost})`, hint: 'The building is ours, quietly', disabled: pf.cash < cost },
           { id: 'pass', label: 'Pass', hint: 'Someone else might not' },
@@ -1208,7 +1344,12 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       card(s, {
         kind: 'bail',
         title: `${hoodLabel(h)} is in the tank`,
-        text: `${hoodFirst(h)}, from ${p.role === 'boss' ? 'your own' : `${first(p)}'s`} crew, broke a bottle over a sailor's head at a dance hall. ${hoodFirst(h)} is in a cell and scared, and scared people talk.`,
+        text: `${hoodFirst(h)}, from ${p.role === 'boss' ? 'your own' : `${first(p)}'s`} crew, ${pick(s, [
+          "broke a bottle over a sailor's head at a dance hall",
+          'was picked up for driving a borrowed car into a fruit stand',
+          'took a swing at a patrolman who asked him to move along',
+          'was found asleep in a bank lobby. Nobody can explain it, least of all him',
+        ])}. ${hoodFirst(h)} is in a cell and scared, and scared people talk.`,
         options: [
           {
             id: 'pay',
@@ -1224,7 +1365,7 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       return;
     }
     case 'snitch': {
-      const r = active(s, 'rival').find((x) => x.jobs.some((j) => !JOBS[j.kind].ongoing && !j.done && !j.stalled));
+      const r = talkers(s).find((x) => x.jobs.some((j) => !JOBS[j.kind].ongoing && !j.done && !j.stalled));
       if (!r) return;
       card(s, {
         kind: 'snitch',
@@ -1243,12 +1384,7 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       const j = s.people.flatMap((p) => p.jobs).find((x) => x.id === ev.ref);
       const r = j && runnerOf(s, j);
       if (!j || !r || j.done || j.stalled || r.status !== 'active') return;
-      emergency(
-        s,
-        'Word on the street',
-        `A bartender on ${streetOf(r)} says ${label(r)} is ${jobTitle(s, j).toLowerCase()}, maybe in three days. [Likely]`,
-        targetPos(s, j),
-      );
+      tipoff(s, r, j);
       return;
     }
     case 'defect': {
@@ -1699,13 +1835,14 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
     .filter((d) => d.status === 'active');
   const posture = String(ctx.posture) as Posture;
   const A = Number(ctx.a);
-  const D = Number(ctx.d);
+  const D = Number(ctx.d) * (s.run?.warned.includes(String(ctx.target)) ? WARNED_DEFENCE : 1);
   const win = rand(s) < Math.max(0.05, Math.min(0.95, A / (A + D) + mod));
   const place = b ? b.name : streetOf(att);
   if (af === 'player' || df === 'player') s.stats.fights++;
 
   // Gunfire heats the block for everyone there, and the papers tie it to the family that started it.
   const spot = b ?? target ?? att;
+  breakTruce(s, af, spot);
   const noise = posture === 'loud' ? 18 : posture === 'firm' ? 10 : 5;
   addHeat(s, af, noise + (defs.length ? 4 : 0), `Gunfire at ${place}`, spot);
   addHeat(s, af, Math.ceil(noise / PAPERS_SHARE), `Papers tie the gunfire at ${place} to the family`);
@@ -1835,7 +1972,7 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
     ]
       .filter(Boolean)
       .join('; ');
-    emergency(s, 'Bad night', `${what[0].toUpperCase()}${what.slice(1)}.`, b ?? att);
+    badNight(s, `${what[0].toUpperCase()}${what.slice(1)}.`, b ?? att);
   }
   if (hurt.some((l) => l.family === 'player' && l.status === 'dead') || ourHoods.some((x) => x.h.status === 'dead'))
     s.families.player.grudge = true;
@@ -1891,6 +2028,7 @@ function lean(s: GameState, p: Person, j: Job, b: Building): void {
   ];
   addHeat(s, f, LEAN_HEAT[j.posture], `Leaning on ${b.name} (${j.posture})`, b);
   addMood(s, f, b, 'fear', 2, `Leaning on ${b.name}`);
+  breakTruce(s, f, b);
   let edge = 0;
   if (theirHoods.length) {
     const won = chance(s, brawn(ours) / (brawn(ours) + brawn(theirHoods) * 1.1));
@@ -1920,7 +2058,8 @@ function lean(s: GameState, p: Person, j: Job, b: Building): void {
     (b.uncollected === 0 ? HELD_BONUS : -HELD_BONUS) +
     (s.buildings.some((x) => x.id !== b.id && holder(x) === df && dist(x, b) <= TURF_REACH) ? HELD_BONUS : 0);
   // The holder's grip on the block defends the door: a block held for months is hard (not impossible) to crack.
-  const odds = Math.max(0.1, Math.min(0.85, signupOdds(s, f, j, b) - 0.15 - held - grip(s, df, b) * GRIP_HOLD + edge));
+  const warned = s.run?.warned.includes(b.id) ? WARNED : 0;
+  const odds = Math.max(0.1, Math.min(0.85, signupOdds(s, f, j, b) - 0.15 - held - warned - grip(s, df, b) * GRIP_HOLD + edge));
   if (chance(s, odds)) {
     b.protectedBy = f;
     b.uncollected = 0;
@@ -1963,6 +2102,141 @@ function wound(s: GameState, p: Person): void {
   p.status = 'wounded';
   p.recover = 1;
   allocate(s, p.family);
+}
+
+// ---------------------------------------------------------------- the cards' helpers
+
+/** A tip-off with real answers: send the nearest crew to guard it, warn the owner, or let him come. */
+function tipoff(s: GameState, r: Person, j: Job): void {
+  const b = building(s, j.target);
+  const target = b ? null : person(s, j.target);
+  const at = targetPos(s, j);
+  const left = s.run!.changesLeft;
+  const helper = active(s, 'player')
+    .filter((p) => crewSize(s, p) >= 1 && reach(s, p.id).kind !== 'unavailable')
+    .sort((a, c) => dist(a, at) - dist(c, at))[0];
+  const how = helper ? reach(s, helper.id) : null;
+  card(s, {
+    kind: 'tipoff',
+    title: `Calloway is coming for ${b ? b.name : target ? first(target) : 'us'}`,
+    text: `${pick(s, ['A bartender on', 'A shoeshine boy on', 'The newsstand man on'])} ${streetOf(r)} says ${label(r)} is ${lowerFirst(jobTitle(s, j))}, maybe in three days. [Likely]`,
+    options: [
+      {
+        id: 'guard',
+        label: helper ? `Send ${first(helper)} to guard it` : 'Send someone to guard it',
+        hint: !b
+          ? 'Only a place can be guarded'
+          : !helper || !how
+            ? 'Nobody free to send'
+            : how.kind === 'now'
+              ? 'You go yourself, at once'
+              : how.kind === 'phone'
+                ? 'By telephone: they set off now'
+                : `A runner reaches them in ${how.days} days: they may be too late`,
+        disabled: !b || !helper,
+      },
+      {
+        id: 'warn',
+        label: b ? 'Warn the owner' : `Warn ${target ? first(target) : 'him'}`,
+        hint: b ? 'He holds out better when they lean on him' : 'Harder to catch off guard',
+      },
+      {
+        id: 'replan',
+        label: 'Change of Plans',
+        hint: left > 0 ? `Re-rank or add jobs now (${left} left; costs a meeting next month)` : 'No more changes this month',
+        disabled: left <= 0,
+      },
+      { id: 'carry', label: 'Let him come', hint: 'The plan stands' },
+    ],
+    ctx: { b: b?.id ?? '', p: helper?.id ?? '', t: target?.id ?? '' },
+    focus: at,
+  });
+}
+
+/** One of ours picked up in a raid: the lawyer, the desk sergeant, or leave him. */
+function arrested(s: GameState, p: Person, b: Building): void {
+  const lawyer = has(s, 'player', 'lawyer');
+  card(s, {
+    kind: 'arrest',
+    title: `${first(p)} has been arrested`,
+    text: `${label(p)} was picked up in the raid on ${b.name}. Their jobs stop until they're out.`,
+    options: [
+      ...(lawyer ? [{ id: 'lawyer', label: `Send ${SPECIALISTS.lawyer.name}`, hint: 'Out by morning, no questions' }] : []),
+      {
+        id: 'sergeant',
+        label: `Pay the desk sergeant ($${SERGEANT_COST})`,
+        hint: 'Out by morning; HQ heat up a little',
+        disabled: s.families.player.cash < SERGEANT_COST,
+      },
+      { id: 'replan', label: 'Change of Plans', hint: 'Work round him', disabled: s.run!.changesLeft <= 0 },
+      { id: 'carry', label: 'Leave him to it', hint: 'Back next month' },
+    ],
+    ctx: { p: p.id },
+    focus: b,
+  });
+}
+
+/** After a fight that cost us: look after the families, hit back, or carry on. */
+function badNight(s: GameState, text: string, at: { x: number; y: number }): void {
+  const left = s.run!.changesLeft;
+  card(s, {
+    kind: 'badnight',
+    title: 'Bad night',
+    text,
+    options: [
+      {
+        id: 'families',
+        label: `Look after the families ($${FAMILIES_COST})`,
+        hint: 'Loyalty up across the crew, and the block notices',
+        disabled: s.families.player.cash < FAMILIES_COST,
+      },
+      {
+        id: 'replan',
+        label: 'Hit back: Change of Plans',
+        hint: left > 0 ? `Re-rank or add jobs now (${left} left; costs a meeting next month)` : 'No more changes this month',
+        disabled: left <= 0,
+      },
+      { id: 'carry', label: 'Carry on', hint: 'The plan stands' },
+    ],
+    ctx: { x: at.x, y: at.y },
+    focus: at,
+  });
+}
+
+/** Shops near us in money trouble: the ones a buy-out offer can come from. */
+function squeezed(s: GameState): Building[] {
+  return s.buildings.filter(
+    (b) => !isHome(b) && !b.owner && b.protectedBy !== 'rival' && (b.protectedBy === 'player' || onTurf(s, 'player', b, b.id)),
+  );
+}
+/** Calloway's people who might sell him out: the disloyal and the loose-lipped. */
+function talkers(s: GameState): Person[] {
+  return active(s, 'rival').filter((r) => r.role === 'lt' && (r.loyalty < 50 || r.traits.includes('looselips')));
+}
+/** A block that fears us and doesn't like us: where shopkeepers start organising. */
+function resentful(s: GameState, id: string): boolean {
+  const m = moodOf(s, 'player', id);
+  return m.fear >= RESENT_FEAR && m.goodwill < RESENT_GOODWILL;
+}
+/** The block where we and Calloway both hold the most: what a sit-down would be about. */
+function contestedBlock(s: GameState): string | null {
+  const n = (id: string, f: FamilyId) => blockBuildings(s, id).filter((b) => holder(b) === f).length;
+  return (
+    allBlocks(s)
+      .filter((id) => n(id, 'player') >= 2 && n(id, 'rival') >= 2)
+      .sort((a, b) => n(b, 'player') + n(b, 'rival') - (n(a, 'player') + n(a, 'rival')))[0] ?? null
+  );
+}
+/** Leaning on or attacking the other side on a truce block breaks the truce: that's war. */
+function breakTruce(s: GameState, f: FamilyId, at: { x: number; y: number }): void {
+  if (!s.truce || blockId(at) !== s.truce.block) return;
+  const block = s.truce.block;
+  s.truce = null;
+  if (f === 'player') {
+    s.families.rival.provoked = PROVOKED_MAX;
+    notice(s, 'rival', 'alarm', `We broke the truce on ${blockName(s, block)}`, 'Calloway will take it as war.', blockCentre(s, block));
+  } else notice(s, 'rival', 'alarm', `Calloway broke the truce on ${blockName(s, block)}`, 'The deal is off.', blockCentre(s, block));
+  log(s, `The truce on ${blockName(s, block)} is broken.`, null);
 }
 
 // ---------------------------------------------------------------- Change of Plans
@@ -2158,6 +2432,143 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       } else fam.liquor = Math.max(0, fam.liquor - 20);
       break;
     }
+    case 'tipoff': {
+      if (optionId === 'guard' && p && b) {
+        const r = reach(s, p.id);
+        const jobs = [...p.jobs.filter((x) => !x.done), blankJob(newId(s), 'guard', b.id)];
+        if (r.kind === 'now' || r.kind === 'phone') applyJobs(s, p, jobs, r.kind);
+        else if (r.kind === 'runner') {
+          p.pending = { jobs, arriveDay: run.day + r.days };
+          log(s, `A runner is on the way to ${first(p)} (day ${run.day + r.days}).`, 'player');
+        }
+      } else if (optionId === 'warn') {
+        const who = String(c.ctx.t ?? '') || b?.id;
+        if (who) run.warned.push(who);
+        if (b) addMood(s, 'player', b, 'goodwill', 2, `${b.name} warned in time`);
+        log(s, `Word went to ${b ? `the owner of ${b.name}` : 'our man'}.`, 'player');
+      }
+      break;
+    }
+    case 'arrest': {
+      if (!p || p.status !== 'jailed') break;
+      if (optionId === 'lawyer' || optionId === 'sergeant') {
+        if (optionId === 'sergeant') {
+          spend(s, 'player', SERGEANT_COST, `The desk sergeant, for ${first(p)}`);
+          addHeat(s, 'player', 3, 'A desk sergeant paid');
+        }
+        p.status = 'active';
+        p.recover = 0;
+        allocate(s, 'player');
+        log(s, `${first(p)} is out by morning.`, 'player');
+      }
+      break;
+    }
+    case 'badnight': {
+      if (optionId !== 'families') break;
+      spend(s, 'player', FAMILIES_COST, 'Looking after the families');
+      for (const l of lieutenants(s, 'player')) l.loyalty = Math.min(100, l.loyalty + 4);
+      for (const h of s.hoods.filter((x) => x.family === 'player' && x.status !== 'dead')) h.loyalty = Math.min(100, h.loyalty + 5);
+      const at = { x: Number(c.ctx.x), y: Number(c.ctx.y) };
+      addMood(s, 'player', at, 'goodwill', 4, 'The family looked after its own');
+      log(s, 'Flowers, doctors and envelopes went round. People noticed.', 'player');
+      break;
+    }
+    case 'favour': {
+      const id = String(c.ctx.block);
+      if (optionId === 'help') {
+        spend(s, 'player', FAVOUR_COST, `A favour on ${blockName(s, id)}`);
+        addMood(s, 'player', id, 'goodwill', 8, 'A favour, paid for');
+      } else if (optionId === 'word') {
+        addMood(s, 'player', id, 'fear', 3, 'A favour, by a word with someone');
+        addMood(s, 'player', id, 'goodwill', 5, 'A favour, by a word with someone');
+        addHeat(s, 'player', 2, `A word with someone on ${blockName(s, id)}`, blockCentre(s, id));
+      } else addMood(s, 'player', id, 'goodwill', -4, 'Asked for help, and got none');
+      break;
+    }
+    case 'petition': {
+      const id = String(c.ctx.block);
+      if (optionId === 'break') {
+        addMood(s, 'player', id, 'fear', 6, 'A meeting broken up');
+        addMood(s, 'player', id, 'goodwill', -6, 'A meeting broken up');
+        addHeat(s, 'player', 6, `A meeting broken up on ${blockName(s, id)}`, blockCentre(s, id));
+      } else if (optionId === 'promise') {
+        spend(s, 'player', PROMISE_COST, `Turkeys and promises on ${blockName(s, id)}`);
+        addMood(s, 'player', id, 'goodwill', 10, 'Turkeys and promises');
+        addMood(s, 'player', id, 'fear', -4, 'Turkeys and promises');
+      } else if (chance(s, 0.5)) {
+        addHeat(s, 'player', 6, 'Shopkeepers went to the papers');
+        story(
+          s,
+          `SHOPKEEPERS SAY "ENOUGH"`,
+          `Merchants on ${streetOf(blockCentre(s, id))} have signed a letter to the Mayor about "certain visitors." The Mayor's office says it will look into it, which it says about everything.`,
+          6,
+        );
+      } else {
+        addMood(s, 'player', id, 'fear', 2, 'The petition fizzled');
+        log(s, `The talk on ${blockName(s, id)} fizzled out.`, 'player');
+      }
+      break;
+    }
+    case 'reporter': {
+      if (optionId === 'drink') {
+        spend(s, 'player', DRINK_COST, 'A reporter, refreshed');
+        addHeat(s, 'player', -6, 'The Ledger softened its story');
+      } else if (optionId === 'scare') {
+        if (chance(s, 0.6)) addHeat(s, 'player', -4, 'The Ledger dropped the story');
+        else {
+          addHeat(s, 'player', 10, 'A reporter leaned on, and it made the front page');
+          story(
+            s,
+            'LEDGER MAN TAKES A FALL',
+            'Our correspondent took a tumble down a flight of stairs on Tuesday evening. He is resting, and he is writing.',
+            8,
+          );
+        }
+      } else {
+        addHeat(s, 'player', 4, 'The Ledger ran its story');
+        story(
+          s,
+          'WHO RUNS THE WEST SIDE?',
+          'Residents speak, off the record, of a new family on the west side and an old one that does not like it.',
+          5,
+        );
+      }
+      break;
+    }
+    case 'beatcop': {
+      const id = String(c.ctx.block);
+      if (optionId === 'more') spend(s, 'player', BEAT_MORE, `More for the beat on ${blockName(s, id)}`);
+      else addBlockHeat(s, id, 8, 'A beat cop with a point to make', 'player');
+      break;
+    }
+    case 'sitdown': {
+      const id = String(c.ctx.block);
+      const rival = s.families.rival;
+      if (optionId === 'split') {
+        s.truce = { block: id, until: s.month + TRUCE_MONTHS };
+        rival.provoked = 0;
+        log(s, `A truce on ${blockName(s, id)}: each side keeps what it holds there.`, 'player');
+        story(
+          s,
+          'PEACE IN OUR TIME, SAYS FREIGHT MAN',
+          'Jim Calloway says he and "certain business neighbours" have reached an understanding. Nobody would say what was understood.',
+          5,
+        );
+      } else if (optionId === 'demand') {
+        const door = blockBuildings(s, id).find((x) => x.protectedBy === 'rival' && !x.owner);
+        if (door && chance(s, 0.25 + Math.max(0, grip(s, 'player', id) - grip(s, 'rival', id)))) {
+          door.protectedBy = 'player';
+          door.uncollected = 0;
+          log(s, `Calloway gave up ${door.name} to keep the peace.`, 'player');
+          allocate(s, 'player');
+          allocate(s, 'rival');
+        } else {
+          rival.provoked = Math.min(PROVOKED_MAX, rival.provoked + 1);
+          log(s, 'Calloway walked out of the sit-down.', 'player');
+        }
+      } else rival.provoked = Math.min(PROVOKED_MAX, rival.provoked + 1);
+      break;
+    }
     case 'offer': {
       if (optionId === 'buy' && b && !b.owner) {
         spend(s, 'player', Number(c.ctx.cost), `Bought out ${b.name}`);
@@ -2194,7 +2605,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       emergency(
         s,
         'What the driver said',
-        `${label(p)} is ${j ? jobTitle(s, j).toLowerCase() : 'sitting tight'}. [Confirmed]`,
+        `${label(p)} is ${j ? lowerFirst(jobTitle(s, j)) : 'sitting tight'}. [Confirmed]`,
         j ? targetPos(s, j) : p,
       );
       break;
@@ -2309,6 +2720,7 @@ export function endMonth(s: GameState): void {
   s.run = null;
   checkOver(s);
   s.month++;
+  if (s.truce && s.month >= s.truce.until) s.truce = null;
   for (const f of ['player', 'rival'] as const) {
     const fam = s.families[f];
     fam.actions = Math.max(0, 2 + (lieutenants(s, f).length >= 3 ? 1 : 0) - fam.actionDebt);
@@ -2444,6 +2856,28 @@ export function coolBlocks(s: GameState): void {
   for (const id of allBlocks(s)) addBlockHeat(s, id, -BLOCK_COOL, 'Quiet nights', null);
 }
 
+// The cards: what things cost, and when the situational ones come up.
+/** A warned owner's odds of switching drop this much; a warned place or man fights this much harder. */
+const WARNED = 0.15;
+const WARNED_DEFENCE = 1.3;
+const SERGEANT_COST = 200;
+const FAMILIES_COST = 150;
+const FAVOUR_COST = 60;
+const PROMISE_COST = 100;
+const DRINK_COST = 150;
+const BEAT_MORE = 50;
+const TRUCE_MONTHS = 3;
+/** A block that likes us at least this much asks favours; one that fears us this much and likes us less than that organises. */
+const LIKED_ASKS = 20;
+const RESENT_FEAR = 40;
+const RESENT_GOODWILL = 15;
+/** How often a squeezed shopkeeper offers us his building (buy-outs are cheap, so this moves the score a lot). */
+const OFFER_CHANCE = 0.5;
+/** ...and at this share of the usual price: a bargain, but not a windfall. */
+const OFFER_PRICE = 0.8;
+/** HQ heat that brings a reporter round. */
+const REPORTER_HEAT = 15;
+
 /** Warn about HQ heat this far below the raid line. */
 const HQ_WARNING = 10;
 const LEVELS: Notice['level'][] = ['alarm', 'warn', 'info'];
@@ -2499,6 +2933,14 @@ export function desk(s: GameState, happened: Notice[]): Notice[] {
         at: missed.length === 1 ? missed[0] : blockCentre(s, id),
       });
   }
+  if (s.truce)
+    out.push({
+      kind: 'rival',
+      level: 'info',
+      title: `Truce with Calloway on ${blockName(s, s.truce.block)}`,
+      text: `Neither side leans on the other's doors there until ${monthName(s.truce.until)}. Breaking it is war.`,
+      at: blockCentre(s, s.truce.block),
+    });
   for (const b of owned(s, 'player')) {
     if ((b.racket === 'speakeasy' || b.racket === 'gambling') && !b.raided && b.took <= LEGIT_TRADE)
       out.push({
@@ -2606,7 +3048,7 @@ function wire(s: GameState): void {
         if (!chance(s, 0.45 + (r.traits.includes('looselips') ? 0.3 : 0))) continue;
         const b = building(s, j.target);
         if (b && chance(s, 0.5)) w.push({ confidence: 'Rumour', text: `Calloway's people are looking at shops on ${streetOf(b)}.` });
-        else w.push({ confidence: 'Likely', text: `${label(r)} is planning: ${jobTitle(s, j).toLowerCase()}.` });
+        else w.push({ confidence: 'Likely', text: `${label(r)} is planning: ${lowerFirst(jobTitle(s, j))}.` });
       }
     }
   }

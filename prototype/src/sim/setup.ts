@@ -595,6 +595,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     blockHeatLog: [],
     mood: {},
     notices: [],
+    truce: null,
     briefing: null,
     history: [],
     moodLog: [],

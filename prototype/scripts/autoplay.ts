@@ -66,7 +66,27 @@ function manage(s: GameState): void {
 export function autoplay(seed: number, verbose = false, random = false, lessons = true): GameState {
   const s = createGame(seed, undefined, lessons);
   const pick = { rng: seed ^ 0x5eed };
-  const prefs = ['leash', 'lean', 'bribe', 'steady', 'help', 'stand', 'accept', 'lose', 'carry', 'pay', 'buy'];
+  const prefs = [
+    'leash',
+    'lean',
+    'bribe',
+    'steady',
+    'help',
+    'stand',
+    'accept',
+    'lose',
+    'guard',
+    'lawyer',
+    'sergeant',
+    'families',
+    'promise',
+    'drink',
+    'more',
+    'split',
+    'carry',
+    'pay',
+    'buy',
+  ];
   for (let guard = 0; guard < 30 && !s.over; guard++) {
     manage(s);
     startMonth(s);
