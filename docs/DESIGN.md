@@ -240,6 +240,23 @@ Your family starts as a **blank slate**: no archetype, no fixed playstyle. Inste
 
 **This ties into succession:** when a lieutenant takes over (§6.5), *their* traits become the boss's traits. The family's character shifts with whoever is in charge.
 
+### 6.7 Everyone is a character
+In the spirit of character-driven strategy games (Crusader Kings is the touchstone), **the people are the game**. Not just lieutenants: hoods, specialists, the rival's men, shopkeepers, beat cops, captains, reporters, judges and the widow on the fourth floor are all **someone**, and the stories come out of who they are and what they remember.
+- **Traits that drive behaviour,** not just numbers: a greedy captain asks for more, a proud shopkeeper won't be leaned on twice, a loose-lipped hood talks in a cell, an old-world rival honours a sit-down, a hothead doesn't.
+- **Opinions with reasons.** Everyone has a view of the boss (and of each other) built from what happened: *"bailed me out (+15)"*, *"leaned on my brother (−20)"*, *"passed me over for promotion (−10)"*. Opinions decide loyalty, favours, betrayals and who talks. They fade, slowly.
+- **Memory.** Characters remember what you did to them and bring it back: the patrolman you paid asks again, and for more; the hood you bailed out takes the fall for you one day; the shopkeeper you roughed up has a cousin at the precinct. Cards come from these memories as much as from the map.
+- **Relationships between them,** not only with you: cousins, old partners, grudges, debts. Leaning on one man can sour his whole street; promoting one hood can put his rival's nose out of joint. A rival lieutenant with a grudge against his boss is a door you can open.
+- **Agendas of their own.** Lieutenants want branches, buildings and respect; captains want envelopes and quiet; reporters want a story; rivals' men want to rise. They act on them, in the same order system and on the same cards as the player, never by hidden rules.
+- **Shown, not tallied:** a character's card shows their traits, their opinion of you and why, and the one or two memories that matter. The newspaper and the cards tell their stories in their names.
+
+### 6.8 A new cast every run
+**Who you meet changes every run.** The ward, its streets and its systems are familiar; the people are not.
+- **Generated, not fixed.** The rival boss and his lieutenants, the captain, the beat cops, the reporter, the shopkeepers, the notable hoods asking for work and the specialists who come through are drawn from pools of names, origins, traits and agendas, so Calloway's role might go to a patient old don one run and a jumpy young bootlegger the next.
+- **Archetypes keep it readable** (§10): each rival is an archetype plus randomised traits and lieutenants, so you learn *kinds* of people, not a script.
+- **Hand-written notables, shuffled in:** a pool of authored characters (like Sal, Rosa and Mickey now) with their own stories and hooks, of which each run uses a few, in different roles and places. You might never meet the same three twice.
+- **Consistent within a run:** once met, a character stays themselves for the run, keeps their memories and comes back. Across runs, nothing carries over except what you've learned (and, in the roguelite layer, what the run unlocked).
+- **Seeded:** the cast comes from the run's seed like everything else, so a shared seed is a shared cast.
+
 ---
 
 ## 7. The economy
@@ -452,6 +469,7 @@ After that the lessons switch off, and the run carries on in the same city. Less
 10. **Capos acting alone.** When a card comes up the chain and you don't answer, what does each kind of capo do (§5.7)?
 11. **Zoom on a city map.** Map modes colour whole blocks so they read from far out, and show each place's figure only when there's room (the prototype decides by tile size, as real zoom would). How far out does a city map go: wards, then districts? Real zoom and pan wait until the map is bigger than one ward.
 12. **Hiring specialists in person.** How many candidates per post, how often they come through, how long a boss's interview takes, and when a fired specialist becomes a risk (§6.4)?
+13. **How deep do characters go?** Which people get full opinions and memories (lieutenants and officials surely; every shopkeeper?), and how is that shown without drowning the player (§6.7)? How many authored notables does a run need for the cast to feel new (§6.8)?
 
 The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-grand-strategy.md](IDEAS-grand-strategy.md).
 
@@ -508,6 +526,7 @@ The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-gran
 | Fear and goodwill (prototype) | Per family for now. Effects: sign-ups and door fights, paying and drifting, hiding (raids) and warnings (tip-offs), recruits. Tools: a stance per block (Generous, Firm, Iron fist) and three jobs (Charity, Intimidation, Bad-mouth them). A Mood map mode shows our standing (2026-11-27) |
 | Heat jobs | The captain handles HQ heat and halves raids everywhere. **Pay off the beat** (Police) is a monthly envelope for the cops on one block: it cools that block fast and the blocks around it a little, and halves raids there. Rivals use it on their hottest racket's block (2026-11-27) |
 | Consolidation for 0.2.0 | Lessons now introduce fear and goodwill, the Mood map, the desk, local and HQ heat, the beat and the consigliere; the police lesson ends on the captain or the beat. Win line lowered from 7,000 to 6,500 so fewer games end as draws (2026-11-27) |
+| Characters and casting | Everyone is a character (Crusader Kings-style): traits that drive behaviour, opinions of the boss and each other with reasons, memories that come back as cards, relationships, and agendas acted on through the same order system. Who you meet changes every run: the rival boss, his lieutenants, officials, shopkeepers, notables and specialists are generated from pools (archetypes plus traits), with a few authored notables shuffled in; consistent within a run, seeded (§6.7, §6.8) (2026-11-27) |
 | Cards from the situation | Cards come from what's happening, not a timer: a buy-out offer from a squeezed shop near our turf, bail when the police are about, a Calloway man selling out only if one is disloyal or loose-lipped, a favour asked by a block that likes us, a petition on a block that fears and resents us, a reporter when HQ is warm, the beat cop wanting more, and a sit-down (a truce over one contested block; breaking it is war). Alarm cards have answers that fit: a tip-off offers to guard the place (nearest crew, by reach), warn the owner (he holds out better) or let him come; an arrest offers the lawyer or the desk sergeant; a bad night offers to look after the families. Change of Plans stays for anything bigger. Several texts per card. Buy-outs are now 80% of the price, not 60%: at 60% one random card decided games (2026-11-27) |
 | Hiring specialists (later) | Every specialist is a person chosen from a few candidates, met by the boss in person: only the boss hires, and the interview is a boss job that takes his days and puts him on the street. Temperament, skill, history and ties, trust over time, and a sample of their work in the interview (2026-11-27) |
 | Advice and the consigliere | Notices state facts and consequences, never instructions. A monthly briefing compares the month with the last (takings, places held, HQ heat, Calloway's holdings). A consigliere (a specialist) adds trends, forecasts, a read on Calloway and options, in his voice and with his bias (the prototype's is cautious); he reads only what we can see, so he can be wrong (2026-11-27) |
