@@ -1680,3 +1680,45 @@ h4.sub {
   padding: 8px 10px;
   border-left: 3px solid var(--paper-ink);
 }
+.people {
+  gap: 6px;
+}
+.who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--street);
+}
+.who > span:first-child {
+  display: grid;
+  min-width: 0;
+}
+.who b {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.who small {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.who-acts {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.small.on {
+  border-color: var(--lamp);
+  color: var(--lamp);
+}
+@media (max-width: 520px) {
+  .who {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .who-acts {
+    justify-content: flex-start;
+  }
+}
