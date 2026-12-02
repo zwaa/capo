@@ -3,6 +3,7 @@ import { autoplay } from '../scripts/autoplay';
 import { planFamily } from '../src/sim/ai';
 import {
   addHeat,
+  answer,
   addJob,
   addMood,
   desk,
@@ -595,6 +596,98 @@ describe('the briefing', () => {
     expect(second.advice.some((a) => a.text.includes('two months running'))).toBe(true);
     // Options, never orders: every line he gives is his view, and the facts stay facts.
     expect(second.facts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('cards', () => {
+  it('a tip-off offers to guard the place, warn the owner, change plans or let him come', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.families.rival.notice = true;
+    const ours = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    ours.protectedBy = 'player';
+    const dutch = s.people.find((x) => x.family === 'rival' && x.role === 'lt')!;
+    const j = blankJob('jtip', 'signup', ours.id);
+    dutch.jobs.unshift(j);
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind: 'tip', ref: j.id }];
+    let c = null;
+    for (let n = 0; n < 5 && !c; n++) {
+      stepDay(s);
+      c = s.run!.queue.find((x) => x.kind === 'tipoff') ?? null;
+      if (!c) s.run!.queue = [];
+    }
+    expect(c).not.toBeNull();
+    expect(c!.options.map((o) => o.id)).toEqual(['guard', 'warn', 'replan', 'carry']);
+    answer(s, c!.id, 'warn');
+    expect(s.run!.warned).toContain(ours.id);
+  });
+  const raise = (s: GameState, kind: 'cop' | 'grudge') => {
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind, ref: null }];
+    s.run!.queue = [];
+    stepDay(s);
+    return s.run!.queue.find((x) => x.kind === kind) ?? null;
+  };
+  it('Kearney remembers the envelope and asks for more; Ferro has a line only if we hired him', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    s.families.player.cash = 2000;
+    s.memory['kearney.paid'] = 2;
+    const c = raise(s, 'cop')!;
+    expect(c.title).toBe('Kearney is back');
+    expect(c.options[0].label).toBe('Slip him $300');
+    expect(c.advice).toBeUndefined();
+    const hired = createGame(14);
+    hired.lessons.on = false;
+    hired.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    hired.families.player.specialists.push('consigliere');
+    expect(raise(hired, 'cop')!.advice).toBeTruthy();
+  });
+  it('a roughed-up shopkeeper remembers, and a hood we bailed out takes the fall', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    const b = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    b.protectedBy = 'player';
+    s.memory[`grudge:${b.id}`] = 0;
+    s.month = 3;
+    const g = raise(s, 'grudge')!;
+    expect(g.options.map((o) => o.id)).toEqual(['smooth', 'again', 'ignore']);
+    answer(s, g.id, 'ignore');
+    expect(s.memory[`grudge:${b.id}`]).toBeUndefined();
+    // The fall guy.
+    const boss = bossOf(s, 'player');
+    const h = s.hoods.find((x) => x.family === 'player')!;
+    h.owes = true;
+    boss.status = 'jailed';
+    s.run!.queue.push({
+      id: 99,
+      kind: 'arrest',
+      day: 1,
+      title: 'x',
+      text: 'x',
+      options: [{ id: 'fall', label: 'x', hint: 'x' }],
+      ctx: { p: boss.id, h: h.id },
+      focus: null,
+    });
+    answer(s, 99, 'fall');
+    expect(boss.status).toBe('active');
+    expect(h.status).toBe('jailed');
+    expect(h.owes).toBe(false);
+  });
+  it("a truce keeps both sides off each other's doors on that block", () => {
+    const s = createGame(14);
+    s.families.rival.notice = true;
+    s.families.rival.provoked = 2;
+    const theirs = s.buildings.find((x) => x.protectedBy === 'rival' && !x.owner)!;
+    const mine = s.buildings.find((x) => blockId(x) === blockId(theirs) && !x.owner && !x.protectedBy);
+    if (mine) mine.protectedBy = 'player';
+    s.truce = { block: blockId(theirs), until: s.month + 3 };
+    planFamily(s, 'rival');
+    planFamily(s, 'player');
+    const onTruce = s.people.flatMap((x) => x.jobs).filter((x) => x.kind === 'signup' && [theirs.id, mine?.id].includes(x.target ?? ''));
+    expect(onTruce).toEqual([]);
   });
 });
 

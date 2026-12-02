@@ -149,6 +149,8 @@ export interface Hood {
   recover: number;
   /** Short line about where they came from. */
   bio: string;
+  /** Owes the boss (bailed out): will take the fall for someone once. */
+  owes?: boolean;
 }
 
 export interface Line {
@@ -191,7 +193,26 @@ export interface CardOption {
   disabled?: boolean;
 }
 
-export type CardKind = 'hothead' | 'shopkeeper' | 'fight' | 'cop' | 'tail' | 'emergency' | 'betrayal' | 'offer' | 'bail' | 'snitch';
+export type CardKind =
+  | 'hothead'
+  | 'shopkeeper'
+  | 'fight'
+  | 'cop'
+  | 'tail'
+  | 'emergency'
+  | 'betrayal'
+  | 'offer'
+  | 'bail'
+  | 'snitch'
+  | 'tipoff'
+  | 'arrest'
+  | 'badnight'
+  | 'favour'
+  | 'petition'
+  | 'reporter'
+  | 'beatcop'
+  | 'sitdown'
+  | 'grudge';
 
 export interface Card {
   id: number;
@@ -202,11 +223,26 @@ export interface Card {
   options: CardOption[];
   ctx: Record<string, string | number>;
   focus: { x: number; y: number } | null;
+  /** The consigliere's line, if we have one: his read, never the answer. */
+  advice?: string;
 }
 
 export interface ScheduledEvent {
   day: number;
-  kind: 'cop' | 'tail' | 'tip' | 'defect' | 'offer' | 'bail' | 'snitch';
+  kind:
+    | 'cop'
+    | 'tail'
+    | 'tip'
+    | 'defect'
+    | 'offer'
+    | 'bail'
+    | 'snitch'
+    | 'favour'
+    | 'petition'
+    | 'reporter'
+    | 'beatcop'
+    | 'sitdown'
+    | 'grudge';
   ref: string | null;
 }
 
@@ -223,6 +259,8 @@ export interface MonthRun {
   hqRaided: FamilyId[];
   /** Things that happened to us this month that go on the desk at month end. */
   notices: Notice[];
+  /** Places and people we warned after a tip-off: they hold out better this month. */
+  warned: string[];
 }
 
 export interface NewsItem {
@@ -312,6 +350,14 @@ export interface GameState {
   candidates: number[];
   lessons: { on: boolean; index: number };
   stats: Stats;
+  /**
+   * What people remember about us, as counters and months: "kearney.paid" (envelopes taken),
+   * "kearney.scared", "kearney.complained", "reporter.paid", "reporter.burned", and "grudge:<building id>"
+   * (the month we roughed its owner up). Cards read these to come back different.
+   */
+  memory: Record<string, number>;
+  /** A truce with Calloway over one block, until the start of a month: neither side leans on the other's doors there. */
+  truce: { block: string; until: number } | null;
   /** The boss's desk: what last month left to deal with (rebuilt at each month end). */
   notices: Notice[];
   /** Last month's briefing (null before the first month ends), and the last few months in numbers. */
