@@ -773,6 +773,45 @@ describe('anyone can be a target', () => {
   });
 });
 
+describe('feelings live in people', () => {
+  it('one person feels it most, their neighbours a little, and the block is the average', () => {
+    const s = createGame(14);
+    const [a, b] = s.buildings.filter((x) => blockId(x) === blockId(s.buildings[0]));
+    addMood(s, 'player', a, 'goodwill', 20, 'test');
+    expect(a.feel.player.goodwill).toBe(20);
+    expect(b.feel.player.goodwill).toBe(10);
+    const doors = s.buildings.filter((x) => blockId(x) === blockId(a));
+    const avg = Math.round(doors.reduce((n, x) => n + x.feel.player.goodwill, 0) / doors.length);
+    expect(moodOf(s, 'player', blockId(a)).goodwill).toBe(avg);
+  });
+  it('what makes the papers reaches the whole ward, and the block where it happened most', () => {
+    const s = createGame(14);
+    const here = s.buildings[0];
+    const far = s.buildings.find((x) => blockId(x) !== blockId(here))!;
+    addMood(s, 'player', here, 'fear', 10, 'test', 'ward');
+    expect(here.feel.player.fear).toBe(10);
+    expect(far.feel.player.fear).toBe(3);
+  });
+  it('one man can hold out on a block that fears us', () => {
+    const s = createGame(14);
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const [a, b] = s.buildings.filter(
+      (x) =>
+        x.kind === 'shop' &&
+        !x.owner &&
+        !x.protectedBy &&
+        blockId(x) === blockId(s.buildings.find((y) => y.kind === 'shop' && !y.owner && !y.protectedBy)!),
+    );
+    if (!b) return;
+    addMood(s, 'player', blockId(a), 'fear', 60, 'test');
+    a.feel.player.fear = 0;
+    const ja = addJob(s, boss.id, 'signup', a.id)!;
+    const jb = addJob(s, boss.id, 'signup', b.id)!;
+    expect(signupOdds(s, 'player', jb, b)).toBeGreaterThan(signupOdds(s, 'player', ja, a));
+  });
+});
+
 describe('a slow burn', () => {
   it('Calloway only reaches for takeovers after real violence against him', () => {
     const s = createGame(14);

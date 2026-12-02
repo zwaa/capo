@@ -1722,3 +1722,11 @@ h4.sub {
     justify-content: flex-start;
   }
 }
+.pip {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1px solid var(--paper-dim);
+}

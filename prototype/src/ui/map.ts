@@ -737,6 +737,19 @@ export class WardMap {
       const us = moodOf(s, 'player', id);
       const r = this.fillBlock(id, moodStep(us).colour);
       if (T < DETAIL_TILE) continue;
+      // Up close, each door's own feeling: a small marker in its corner.
+      for (const b of blockBuildings(s, id)) {
+        const m = Math.max(4, T * 0.16);
+        const x = this.ox + b.x * T + T - m - T * 0.08;
+        const y = this.oy + b.y * T + T * 0.08;
+        g.fillStyle = moodStep(b.feel.player).colour;
+        g.fillRect(x, y, m, m);
+        g.strokeStyle = 'rgba(230, 225, 214, 0.7)';
+        g.lineWidth = 1;
+        g.strokeRect(x + 0.5, y + 0.5, m - 1, m - 1);
+      }
+      g.lineWidth = 3;
+      g.strokeStyle = C.night;
       const them = moodOf(s, 'rival', id);
       g.font = `700 ${Math.round(T * 0.3)}px Oswald, 'Arial Narrow', sans-serif`;
       if (us.fear || us.goodwill) text(`Fear ${us.fear} · Goodwill ${us.goodwill}`, r.x + r.w / 2, r.y + r.h / 2 - T * 0.12, C.ink);
