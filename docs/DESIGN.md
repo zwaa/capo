@@ -439,7 +439,7 @@ Every age, and every run, won or lost, ends with a **final front page**: an obit
 ## 15. Engineering notes
 - **Orders are data.** The player and AI families submit the same order format, so the AI plays by the same rules.
 - **Deterministic resolution** from a seeded RNG, so the same orders and seed always give the same month. That makes bugs reproducible, balance testing possible and seeds shareable.
-- **Platform and engine:** PC on Steam first. The engine is chosen by a **spike**: TypeScript + Babylon.js (keeping the sim and an HTML UI, in a desktop wrapper), Godot 4 and Unity each build the same slice (a few procedural '90s-style blocks from a bought kit, day to night, the four zoom levels down to the desk map, quarter turns, thousands of people as shells with a few promoted, one paper screen, a Steam build), judged on the look, scale and speed, working speed for the designer and Claude, and UI and shipping. The TypeScript simulation is the biggest asset whichever engine wins. Notes: [IDEAS-engine-and-art.md](IDEAS-engine-and-art.md).
+- **Platform and engine:** PC on Steam first. The engine is chosen by a **spike** (plan: [SPIKE-engine.md](SPIKE-engine.md)): TypeScript + Babylon.js (keeping the sim and an HTML UI, in a desktop wrapper), Godot 4 and Unity each build the same slice (a few procedural '90s-style blocks from a bought kit, day to night, the four zoom levels down to the desk map, quarter turns, thousands of people as shells with a few promoted, one paper screen, a Steam build), judged on the look, scale and speed, working speed for the designer and Claude, and UI and shipping. The TypeScript simulation is the biggest asset whichever engine wins. Notes: [IDEAS-engine-and-art.md](IDEAS-engine-and-art.md).
 
 ---
 
