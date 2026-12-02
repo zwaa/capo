@@ -46,6 +46,7 @@ import type {
   Notice,
   SpecialistKind,
   Stance,
+  Mood,
 } from '../sim/types';
 import {
   BRANCHES,
@@ -108,7 +109,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v14';
+const SAVE_KEY = 'capo-slice-v15';
 const SPEEDS = [0, 1100, 550, 220];
 
 interface Hot {
@@ -1247,7 +1248,15 @@ function blockMoodWhy(id: string): string {
       (l) =>
         `<div class="books-row"><span>${esc(l.label)}<small>${l.family === 'player' ? 'Our' : "Calloway's"} ${l.dial}</small></span><em>${signed(l.amount)}</em></div>`,
     );
-  return `<div class="books"><b>Us: fear ${us.fear}, goodwill ${us.goodwill} (${esc(moodStep(us).label.toLowerCase())})</b><small>Calloway: fear ${them.fear}, goodwill ${them.goodwill}</small>${rows.join('') || '<small>Nothing new.</small>'}</div>`;
+  const doors = blockBuildings(s, id)
+    .map(
+      (b) =>
+        `<div class="books-row"><span>${esc(b.name)}<small>${esc(cap(feeling(b.feel.player)))}${
+          b.feel.rival.fear || b.feel.rival.goodwill ? `; Calloway ${b.feel.rival.fear}/${b.feel.rival.goodwill}` : ''
+        }</small></span><em><i class="pip" style="background:${moodStep(b.feel.player).colour}"></i>${b.feel.player.fear}/${b.feel.player.goodwill}</em></div>`,
+    )
+    .join('');
+  return `<div class="books"><b>Us: fear ${us.fear}, goodwill ${us.goodwill} (${esc(moodStep(us).label.toLowerCase())})</b><small>Calloway: fear ${them.fear}, goodwill ${them.goodwill}. The block is the average of its doors.</small><h4 class="sub">Door by door (fear/goodwill)</h4>${doors}<h4 class="sub">This month</h4>${rows.join('') || '<small>Nothing new.</small>'}</div>`;
 }
 
 /** On the Heat map: how hot a block is, and what moved it since last month began. */
@@ -1265,13 +1274,29 @@ function blockHeatWhy(id: string): string {
   return `<div class="books"><b>Heat ${h}</b><small>${effect}</small>${rows.join('') || '<small>Nothing new.</small>'}</div>`;
 }
 
-/** Lines for the tooltip: police on the block, and how it feels about us. */
+/** How one person feels about us, in words. */
+function feeling(m: Mood): string {
+  const step = moodStep(m).label;
+  return step === 'Strangers'
+    ? "doesn't know us"
+    : step === 'Known'
+      ? 'knows us'
+      : step === 'Liked'
+        ? 'likes us'
+        : step === 'Feared'
+          ? 'fears us'
+          : 'respects us';
+}
+
+/** Lines for the tooltip: police on the block, and how the people here and the block feel about us. */
 function heatLine(b: Building): string {
   const h = heatAt(s, b);
-  const m = moodOf(s, 'player', b);
+  const m = b.feel.player;
+  const blk = moodOf(s, 'player', blockId(b));
+  const who = isHome(b) ? 'The household' : 'The owner';
   return `${h ? `Block heat ${h}${h >= SLOW_HEAT ? ': jobs here slower' : ''}<br>` : ''}${
-    m.fear || m.goodwill ? `The block: ${moodStep(m).label.toLowerCase()} (fear ${m.fear}, goodwill ${m.goodwill})<br>` : ''
-  }`;
+    m.fear || m.goodwill ? `${who}: ${feeling(m)} (fear ${m.fear}, goodwill ${m.goodwill})<br>` : ''
+  }${blk.fear || blk.goodwill ? `The block: ${moodStep(blk).label.toLowerCase()} (fear ${blk.fear}, goodwill ${blk.goodwill})<br>` : ''}`;
 }
 
 /** On the Income map: what each of our places in a block took last month, and why any came up short. */
@@ -1377,8 +1402,9 @@ function standing(x: { id: string; who: Who }): { why: string; score: number } {
     case 'owner': {
       const b = building(s, x.id.slice(4))!;
       const pays = b.protectedBy === 'player' ? 'Pays us' : b.protectedBy === 'rival' ? 'Pays Calloway' : 'Pays nobody';
-      if (`grudge:${b.id}` in s.memory) return { why: `${pays}, and holds a grudge.${hurt}`, score: 3 };
-      return { why: `${pays}.${hurt}`, score: 0 };
+      const feels = b.feel.player.fear || b.feel.player.goodwill ? ` ${cap(feeling(b.feel.player))}.` : '';
+      if (`grudge:${b.id}` in s.memory) return { why: `${pays}, and holds a grudge.${feels}${hurt}`, score: 3 };
+      return { why: `${pays}.${feels}${hurt}`, score: 0 };
     }
     case 'ownLt': {
       const p = person(s, x.id)!;

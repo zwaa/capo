@@ -115,6 +115,9 @@ import {
   heatAt,
   hottestHeld,
   cap,
+  type Spread,
+  SPILL,
+  WARD_SHARE,
   about,
   figure,
   targetName,
@@ -188,7 +191,11 @@ function notice(
   s.run?.notices.push({ kind, level, title, text, at: at ? { x: at.x, y: at.y } : null });
 }
 
-/** Move one of a family's dials on a block, with the reason (for the block's history). */
+/**
+ * Move how people feel about a family, with the reason (for the block's history). Given a building, it's
+ * that one person, and their neighbours a little; given a block id, everyone on it; with reach 'ward', the
+ * whole ward feels a share of it, and the block where it happened all of it.
+ */
 export function addMood(
   s: GameState,
   f: FamilyId,
@@ -196,14 +203,29 @@ export function addMood(
   dial: 'fear' | 'goodwill',
   n: number,
   why: string,
+  reach?: Spread,
 ): void {
+  const one = typeof at === 'string' ? undefined : 'feel' in at ? (at as Building) : s.buildings.find((x) => x.x === at.x && x.y === at.y);
   const id = typeof at === 'string' ? at : blockId(at);
-  const row = (s.mood[id] ??= { player: { fear: 0, goodwill: 0 }, rival: { fear: 0, goodwill: 0 } });
-  const before = row[f][dial];
-  const after = Math.max(0, Math.min(100, before + n));
-  if (after === before) return;
-  row[f][dial] = after;
-  s.moodLog.push({ block: id, family: f, dial, label: why, amount: after - before });
+  const scope: Spread = reach ?? (one ? 'one' : 'block');
+  const move = (b: Building, k: number) => {
+    const before = b.feel[f][dial];
+    b.feel[f][dial] = Math.max(0, Math.min(100, before + k));
+    return b.feel[f][dial] - before;
+  };
+  let felt = 0;
+  if (scope === 'one' && one) {
+    felt = move(one, n);
+    const near = Math.round(n * SPILL);
+    if (near) for (const b of blockBuildings(s, id)) if (b !== one) move(b, near);
+  } else {
+    for (const b of blockBuildings(s, id)) felt = move(b, n) || felt;
+    if (scope === 'ward') {
+      const far = Math.round(n * WARD_SHARE);
+      if (far) for (const b of s.buildings) if (blockId(b) !== id) move(b, far);
+    }
+  }
+  if (felt) s.moodLog.push({ block: id, family: f, dial, label: scope === 'ward' ? `${why} (the whole ward heard)` : why, amount: felt });
 }
 /** Set a family's stance on a block it holds something on (Firm is the default). */
 export function setStance(s: GameState, f: FamilyId, id: string, stance: Stance): void {
@@ -966,7 +988,7 @@ function schedule(s: GameState): void {
       if (JOBS[j.kind].ongoing || j.stalled || !targetsPlayer(s, j)) continue;
       const eta = Math.ceil(dist(r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
       // A block that likes us talks: the more goodwill, the likelier the warning.
-      const talk = moodOf(s, 'player', targetPos(s, j)).goodwill / 200;
+      const talk = moodOf(s, 'player', blockId(targetPos(s, j))).goodwill / 200;
       if (eta > 3 && chance(s, 0.4 + talk + (r.traits.includes('looselips') ? 0.3 : 0)))
         run.scheduled.push({ day: Math.max(1, eta - 3), kind: 'tip', ref: j.id });
     }
@@ -1146,7 +1168,7 @@ function raids(s: GameState): void {
     const fam = s.families[b.owner];
     const paid = (fam.captain ? 0.5 : 1) * (beatPaid(s, b.owner, blockId(b)) ? 0.5 : 1);
     // Residents who like the family don't talk to the police.
-    const quiet = 1 - moodOf(s, b.owner, b).goodwill / 200;
+    const quiet = 1 - moodOf(s, b.owner, blockId(b)).goodwill / 200;
     if (!chance(s, (heatAt(s, b) / RAID_ODDS) * paid * quiet)) continue;
     b.raided = true;
     s.stats.raids += b.owner === 'player' ? 1 : 0;
@@ -1188,7 +1210,7 @@ function hqRaid(s: GameState, f: FamilyId): void {
   const run = s.run!;
   if (fam.heat < HQ_RAID_FROM || run.hqRaided.includes(f)) return;
   const hq = bossOf(s, f);
-  const quiet = 1 - moodOf(s, f, { x: hq.homeX, y: hq.homeY }).goodwill / 200;
+  const quiet = 1 - moodOf(s, f, blockId({ x: hq.homeX, y: hq.homeY })).goodwill / 200;
   if (!chance(s, ((fam.heat - HQ_RAID_FROM) / HQ_RAID_ODDS) * (fam.captain ? 0.5 : 1) * quiet)) return;
   run.hqRaided.push(f);
   const boss = bossOf(s, f);
@@ -1345,8 +1367,8 @@ function fire(s: GameState, ev: ScheduledEvent): void {
           { id: 'word', label: 'Have a word with someone', hint: 'Fixed for free: more fear than gratitude, and a little heat' },
           { id: 'ignore', label: 'Not our business', hint: 'The block remembers who it asked' },
         ],
-        ctx: { block: id },
-        focus: blockCentre(s, id),
+        ctx: { block: id, b: home.id },
+        focus: home,
       });
       return;
     }
@@ -1997,9 +2019,9 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
   addHeat(s, af, noise + (defs.length ? 4 : 0), `Gunfire at ${place}`, spot);
   addHeat(s, af, Math.ceil(noise / PAPERS_SHARE), `Papers tie the gunfire at ${place} to the family`);
   // Shooting frightens the block and nobody thanks you for it.
-  addMood(s, af, spot, 'fear', 5, `Gunfire at ${place}`);
-  addMood(s, af, spot, 'goodwill', -5, `Gunfire at ${place}`);
-  if (defs.length) addMood(s, df, spot, 'goodwill', -2, `Gunfire at ${place}`);
+  addMood(s, af, spot, 'fear', 5, `Gunfire at ${place}`, 'ward');
+  addMood(s, af, spot, 'goodwill', -5, `Gunfire at ${place}`, 'ward');
+  if (defs.length) addMood(s, df, spot, 'goodwill', -2, `Gunfire at ${place}`, 'block');
 
   // Named hoods lost on each side: the losers lose more.
   const side = (csv: string | number) =>
@@ -2427,7 +2449,7 @@ function strike(s: GameState, p: Person, j: Job): void {
         kill_(s, t);
         them.grudge = true;
       }
-      addMood(s, f, at, 'fear', 2 * level, `${verb} ${name}`);
+      addMood(s, f, at, 'fear', 2 * level, `${verb} ${name}`, level === 3 ? 'ward' : 'block');
       log(s, `${by} ${['', 'had a word with', 'beat', 'killed'][level]} ${name}.`, f);
       break;
     }
@@ -2504,8 +2526,8 @@ function strike(s: GameState, p: Person, j: Job): void {
         if (holder(b) === f) s.memory[`grudge:${b.id}`] = s.month;
       }
       if (level === 3) {
-        addMood(s, f, b, 'fear', 15, `${name} killed`);
-        addMood(s, f, b, 'goodwill', -15, `${name} killed`);
+        addMood(s, f, b, 'fear', 15, `${name} killed`, 'block');
+        addMood(s, f, b, 'goodwill', -15, `${name} killed`, 'block');
         delete s.memory[`grudge:${b.id}`];
         if (b.protectedBy === other(f)) b.protectedBy = null;
         story(
@@ -2944,20 +2966,21 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       for (const l of lieutenants(s, 'player')) l.loyalty = Math.min(100, l.loyalty + 4);
       for (const h of s.hoods.filter((x) => x.family === 'player' && x.status !== 'dead')) h.loyalty = Math.min(100, h.loyalty + 5);
       const at = { x: Number(c.ctx.x), y: Number(c.ctx.y) };
-      addMood(s, 'player', at, 'goodwill', 4, 'The family looked after its own');
+      addMood(s, 'player', at, 'goodwill', 4, 'The family looked after its own', 'block');
       log(s, 'Flowers, doctors and envelopes went round. People noticed.', 'player');
       break;
     }
     case 'favour': {
       const id = String(c.ctx.block);
+      const who = b ?? id;
       if (optionId === 'help') {
         spend(s, 'player', FAVOUR_COST, `A favour on ${blockName(s, id)}`);
-        addMood(s, 'player', id, 'goodwill', 8, 'A favour, paid for');
+        addMood(s, 'player', who, 'goodwill', 12, 'A favour, paid for');
       } else if (optionId === 'word') {
-        addMood(s, 'player', id, 'fear', 3, 'A favour, by a word with someone');
-        addMood(s, 'player', id, 'goodwill', 5, 'A favour, by a word with someone');
+        addMood(s, 'player', who, 'fear', 4, 'A favour, by a word with someone');
+        addMood(s, 'player', who, 'goodwill', 8, 'A favour, by a word with someone');
         addHeat(s, 'player', 2, `A word with someone on ${blockName(s, id)}`, blockCentre(s, id));
-      } else addMood(s, 'player', id, 'goodwill', -4, 'Asked for help, and got none');
+      } else addMood(s, 'player', who, 'goodwill', -6, 'Asked for help, and got none');
       break;
     }
     case 'petition': {
@@ -3468,9 +3491,9 @@ export function settleMood(s: GameState): void {
     for (const f of ['player', 'rival'] as const) {
       // On a block we hold, the Firm stance (the default) keeps fear where it is; anywhere else it fades without reminders.
       const firm = blockBuildings(s, id).some((b) => holder(b) === f) && !s.families[f].stances[id];
-      if (!firm) addMood(s, f, id, 'fear', -FEAR_FADE, 'Memories fade');
-      addMood(s, f, id, 'goodwill', -GOODWILL_FADE, 'Memories fade');
-      if (sour) addMood(s, f, id, 'goodwill', -sour, "Police on the stairs: nobody's grateful");
+      if (!firm) addMood(s, f, id, 'fear', -FEAR_FADE, 'Memories fade', 'block');
+      addMood(s, f, id, 'goodwill', -GOODWILL_FADE, 'Memories fade', 'block');
+      if (sour) addMood(s, f, id, 'goodwill', -sour, "Police on the stairs: nobody's grateful", 'block');
     }
   }
 }
@@ -3620,7 +3643,7 @@ export function createGame(seed: number, boss?: string, lessons = true): GameSta
   // Calloway's blocks have been his for years: they know him, and some of them even like him.
   for (const id of allBlocks(s))
     if (blockBuildings(s, id).some((b) => holder(b) === 'rival'))
-      s.mood[id] = { player: { fear: 0, goodwill: 0 }, rival: { fear: RIVAL_FEAR, goodwill: RIVAL_GOODWILL } };
+      for (const b of blockBuildings(s, id)) b.feel.rival = { fear: RIVAL_FEAR, goodwill: RIVAL_GOODWILL };
   planFamily(s, 'rival');
   allocate(s, 'rival');
   allocate(s, 'player');

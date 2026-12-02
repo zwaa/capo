@@ -86,6 +86,8 @@ export interface Building {
   took: number;
   /** Turned away a block sign-up this month (quietly): the crew moves on until next month. */
   refused: boolean;
+  /** How the people here (the shopkeeper, or the household) feel about each family. A block's mood is the average of its doors. */
+  feel: Record<FamilyId, Mood>;
 }
 
 export interface Demand {
@@ -378,8 +380,6 @@ export interface GameState {
   /** Last month's briefing (null before the first month ends), and the last few months in numbers. */
   briefing: Briefing | null;
   history: MonthSummary[];
-  /** How each block feels about each family (by block id): fear and goodwill, 0-100 each. Missing means 0. */
-  mood: Record<string, Record<FamilyId, Mood>>;
   /** Why fear and goodwill moved since the month began (cleared when the next month starts). */
   moodLog: { block: string; family: FamilyId; dial: 'fear' | 'goodwill'; label: string; amount: number }[];
   /** Heat on each city block, by block id: police on the beat, shared by everyone with business there. */

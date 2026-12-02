@@ -166,11 +166,27 @@ export const HQ_RAID_ODDS = 2000;
 export const HQ_SEIZE = 0.25;
 export const HQ_SEIZE_MAX = 1500;
 // Fear and goodwill: two dials per block per family, 0-100 each.
-/** How a block feels about a family (by a spot on it, or its id). */
+/**
+ * How someone feels about a family. Given a building (or the spot it stands on): the people there.
+ * Given a block id (or an empty spot): the block, as the average of its doors.
+ */
 export function moodOf(s: GameState, f: FamilyId, at: { x: number; y: number } | string): Mood {
-  const id = typeof at === 'string' ? at : blockId(at);
-  return s.mood[id]?.[f] ?? { fear: 0, goodwill: 0 };
+  if (typeof at === 'string') return blockMood(s, f, at);
+  const b = 'feel' in at ? (at as Building) : s.buildings.find((x) => x.x === at.x && x.y === at.y);
+  return b ? b.feel[f] : blockMood(s, f, blockId(at));
 }
+/** A block's mood: the average of how its doors feel. */
+export function blockMood(s: GameState, f: FamilyId, id: string): Mood {
+  const bs = blockBuildings(s, id);
+  if (!bs.length) return { fear: 0, goodwill: 0 };
+  const avg = (k: keyof Mood) => Math.round(bs.reduce((n, b) => n + b.feel[f][k], 0) / bs.length);
+  return { fear: avg('fear'), goodwill: avg('goodwill') };
+}
+/** How far a change of feeling reaches: one person (and a little their neighbours), a block, or the whole ward (strongest where it happened). */
+export type Spread = 'one' | 'block' | 'ward';
+/** Neighbours on the block feel this share of what happens to one door; the rest of the ward this share of what makes the papers. */
+export const SPILL = 0.5;
+export const WARD_SHARE = 0.3;
 /** A family's grip on a block, 0-1: fear and goodwill together. */
 export const grip = (s: GameState, f: FamilyId, at: { x: number; y: number } | string): number => {
   const m = moodOf(s, f, at);
