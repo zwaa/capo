@@ -1,4 +1,19 @@
-import type { Branch, Building, FamilyId, GameState, Hood, IdleOrder, Job, JobKind, Person, SpecialistKind, Mood, Stance } from './types';
+import type {
+  Branch,
+  Building,
+  FamilyId,
+  GameState,
+  Hood,
+  IdleOrder,
+  Job,
+  JobKind,
+  Person,
+  SpecialistKind,
+  Mood,
+  Stance,
+  Figure,
+  FigureRole,
+} from './types';
 
 export const MONTHS = [
   'January',
@@ -237,7 +252,7 @@ export type TargetRule =
   | 'signup'
   | 'block'
   | 'guard'
-  | 'hit'
+  | 'person'
   | 'wreck'
   | 'buy'
   | 'takeover'
@@ -310,17 +325,41 @@ export const JOBS: Record<JobKind, JobInfo> = {
     stat: 'muscle',
     hint: 'Two hoods. Makes it much harder to take.',
   },
+  warn: {
+    branch: 'enforcement',
+    label: 'Warn someone',
+    verb: 'Warning',
+    target: 'person',
+    ongoing: false,
+    car: false,
+    work: 1,
+    risky: false,
+    stat: 'muscle',
+    hint: 'One hood pays a visit and breaks a window. Most people get the message.',
+  },
+  rough: {
+    branch: 'enforcement',
+    label: 'Rough someone up',
+    verb: 'Roughing up',
+    target: 'person',
+    ongoing: false,
+    car: false,
+    work: 2,
+    risky: true,
+    stat: 'muscle',
+    hint: 'Two hoods. Laid up for a month, and they remember it. Who they are sets the heat.',
+  },
   hit: {
     branch: 'enforcement',
-    label: 'Hit a man',
+    label: 'Hit someone',
     verb: 'Hitting',
-    target: 'hit',
+    target: 'person',
     ongoing: false,
     car: true,
     work: 2,
     risky: true,
     stat: 'nerve',
-    hint: 'Three hoods and a car. Very loud.',
+    hint: 'Three hoods and a car. Very loud. For some people, very, very loud.',
   },
   wreck: {
     branch: 'enforcement',
@@ -510,10 +549,8 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
         .map((x) => ({ id: x.id, label: `${cap(blockName(s, x.id))} (${x.free.length} pay nobody)` }));
     case 'guard':
       return s.buildings.filter((b) => !isHome(b) && (b.owner === f || (b.protectedBy === f && b.owner === null))).map((b) => bl(b));
-    case 'hit':
-      return active(s, foe)
-        .filter((p) => f !== 'player' || visible(s, p))
-        .map((p) => ({ id: p.id, label: label(p) }));
+    case 'person':
+      return people(s, f).map((x) => ({ id: x.id, label: x.label }));
     case 'wreck':
       return s.buildings.filter((b) => b.owner === foe && b.racket).map((b) => bl(b, ` (the ${b.racket})`));
     case 'buy':
@@ -685,6 +722,53 @@ export function jobTitle(s: GameState, j: Job): string {
   const info = JOBS[j.kind];
   if (!j.target) return info.label;
   if (isBlockId(j.target)) return `${info.verb} ${blockName(s, j.target)}`;
-  const t = building(s, j.target)?.name ?? (person(s, j.target) ? label(person(s, j.target)!) : '?');
-  return `${info.verb} ${t}`;
+  return `${info.verb} ${targetName(s, j.target)}`;
+}
+
+/** What to call a target: a building, a family member, a hood, an official, or a shop's owner. */
+export function targetName(s: GameState, id: string): string {
+  const p = person(s, id);
+  if (p) return label(p);
+  const h = hood(s, id);
+  if (h) return hoodLabel(h);
+  if (id.startsWith('fig:')) return figure(s, id.slice(4) as FigureRole)?.name ?? '?';
+  if (id.startsWith('own:')) return `the owner of ${building(s, id.slice(4))?.name ?? '?'}`;
+  return building(s, id)?.name ?? '?';
+}
+
+export const figure = (s: GameState, role: FigureRole): Figure | undefined => s.figures.find((x) => x.role === role);
+/** An official or the reporter, if they're about (not laid up, not dead). */
+export const about = (s: GameState, role: FigureRole): Figure | undefined => {
+  const x = figure(s, role);
+  return x?.status === 'active' ? x : undefined;
+};
+
+export type Who = 'rival' | 'rivalHood' | 'ownLt' | 'ownHood' | 'figure' | 'owner';
+/** Everyone a family could warn, rough up or hit, by the same rules for both: the other side's people (those in sight, for us), their hoods (where their boss is in sight), the officials and the press, the owners behind the shops, and our own lieutenants and hoods. */
+export function people(s: GameState, f: FamilyId): { id: string; label: string; who: Who }[] {
+  const foe = other(f);
+  const seen = (p: Person | undefined) => !!p && (f !== 'player' || visible(s, p));
+  const out: { id: string; label: string; who: Who }[] = [];
+  // The other side's people: those in sight, and those who've moved against us (we know who they are, and where they drink).
+  const known = (p: Person) => seen(p) || (s.memory[`trouble:${p.id}`] ?? 0) > 0;
+  for (const p of active(s, foe)) if (known(p)) out.push({ id: p.id, label: label(p), who: 'rival' });
+  for (const h of s.hoods.filter((x) => x.family === foe && x.status === 'active'))
+    if (seen(person(s, h.under))) out.push({ id: h.id, label: `${hoodLabel(h)} (${first(person(s, h.under)!)}'s crew)`, who: 'rivalHood' });
+  for (const x of s.figures.filter((y) => y.status === 'active')) out.push({ id: `fig:${x.role}`, label: x.name, who: 'figure' });
+  for (const b of s.buildings.filter((y) => !isHome(y) && y.owner !== f && y.owner !== foe))
+    out.push({ id: `own:${b.id}`, label: `The owner of ${b.name}`, who: 'owner' });
+  for (const p of active(s, f)) if (p.role === 'lt') out.push({ id: p.id, label: `${label(p)} (ours)`, who: 'ownLt' });
+  for (const h of s.hoods.filter((x) => x.family === f && x.status === 'active'))
+    out.push({ id: h.id, label: `${hoodLabel(h)} (ours)`, who: 'ownHood' });
+  return out;
+}
+/** Who a target is, from a family's side (or null if they're no target at all). */
+export function whoIs(s: GameState, f: FamilyId, id: string): Who | null {
+  if (id.startsWith('fig:')) return 'figure';
+  if (id.startsWith('own:')) return 'owner';
+  const p = person(s, id);
+  if (p) return p.family === f ? (p.role === 'lt' ? 'ownLt' : null) : 'rival';
+  const h = hood(s, id);
+  if (h) return h.family === f ? 'ownHood' : 'rivalHood';
+  return null;
 }

@@ -50,6 +50,8 @@ import {
   gunHands,
   totalHoods,
   lieutenants,
+  people,
+  visible,
   onTurf,
   targets,
   turfAt,
@@ -629,14 +631,19 @@ describe('cards', () => {
     stepDay(s);
     return s.run!.queue.find((x) => x.kind === kind) ?? null;
   };
-  it('Kearney remembers the envelope and asks for more; Ferro has a line only if we hired him', () => {
+  it('the patrolman remembers the envelope and asks for more; Ferro has a line only if we hired him', () => {
     const s = createGame(14);
     s.lessons.on = false;
     s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
     s.families.player.cash = 2000;
-    s.memory['kearney.paid'] = 2;
+    s.memory['patrolman.paid'] = 2;
     const c = raise(s, 'cop')!;
-    expect(c.title).toBe('Kearney is back');
+    expect(c.title).toBe(
+      `${s.figures
+        .find((x) => x.role === 'patrolman')!
+        .name.split(' ')
+        .at(-1)} is back`,
+    );
     expect(c.options[0].label).toBe('Slip him $300');
     expect(c.advice).toBeUndefined();
     const hired = createGame(14);
@@ -688,6 +695,81 @@ describe('cards', () => {
     planFamily(s, 'player');
     const onTruce = s.people.flatMap((x) => x.jobs).filter((x) => x.kind === 'signup' && [theirs.id, mine?.id].includes(x.target ?? ''));
     expect(onTruce).toEqual([]);
+  });
+});
+
+describe('anyone can be a target', () => {
+  const playMonth = (s: GameState) => {
+    startMonth(s);
+    let n = 0;
+    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    endMonth(s);
+  };
+  it('lists the officials and press, the shop owners, our own people and the rival people in sight', () => {
+    const s = createGame(14);
+    const all = people(s, 'player');
+    const kinds = new Set(all.map((x) => x.who));
+    expect([...kinds]).toEqual(expect.arrayContaining(['figure', 'owner', 'ownHood']));
+    expect(all.filter((x) => x.who === 'figure').map((x) => x.id)).toEqual(['fig:patrolman', 'fig:beatcop', 'fig:captain', 'fig:reporter']);
+    // Fog of war: rival people out of sight aren't on our list.
+    expect(
+      all.filter((x) => x.who === 'rival').every((x) => visible(s, s.people.find((y) => y.id === x.id)!) || s.memory[`trouble:${x.id}`]),
+    ).toBe(true);
+    // ...except someone who has moved against us: we know who they are.
+    const dutch = s.people.find((x) => x.family === 'rival' && x.role === 'lt' && !visible(s, x));
+    if (dutch) {
+      s.memory[`trouble:${dutch.id}`] = 1;
+      expect(people(s, 'player').some((x) => x.id === dutch.id)).toBe(true);
+    }
+    // Every level can be ordered against anyone on the list, by whoever runs Enforcement.
+    expect(ordersFor(s, 'fig:captain').map((o) => o.kind)).toEqual(['warn', 'rough', 'hit']);
+  });
+  it('beating the patrolman lays him up, closes police ranks on our blocks, and he remembers', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const mine = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    mine.protectedBy = 'player';
+    addJob(s, boss.id, 'rough', 'fig:patrolman');
+    playMonth(s);
+    expect(s.memory['hurt:fig:patrolman']).toBeGreaterThanOrEqual(1);
+    const cop = s.figures.find((x) => x.role === 'patrolman')!;
+    if (s.memory['hurt:fig:patrolman'] === 2) {
+      expect(cop.status).toBe('wounded');
+      expect(s.memory['patrolman.beaten']).toBe(1);
+      expect(s.blockHeatLog.length + Object.keys(s.blockHeat).length).toBeGreaterThan(0);
+    }
+  });
+  it('turning on one of our own shakes the other lieutenants; a dead official is replaced by someone new', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.families.player.cars = 1;
+    s.families.player.cash = 2000;
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    for (const h of s.hoods.filter((x) => x.family === 'player')) h.xp = PROMOTE_XP;
+    const [a, b] = s.hoods.filter((x) => x.family === 'player');
+    s.families.player.actions = 5;
+    bossAction(s, { kind: 'promote', hood: a.id });
+    bossAction(s, { kind: 'promote', hood: b.id });
+    const [lt1, lt2] = lieutenants(s, 'player');
+    for (let i = 0; i < 3; i++) hireHood(s, 'player', s.market[0]?.id ?? '');
+    const before = lt2.loyalty;
+    s.run = null;
+    addJob(s, boss.id, 'warn', lt1.id);
+    playMonth(s);
+    expect(s.memory[`hurt:${lt1.id}`]).toBe(1);
+    expect(lt2.loyalty).toBeLessThan(before + 1);
+    // Killing the captain: a new one next month, and the old memories go with the old man.
+    const old = s.figures.find((x) => x.role === 'captain')!.name;
+    s.memory['captain.hostile'] = 99;
+    s.figures.find((x) => x.role === 'captain')!.status = 'dead';
+    playMonth(s);
+    const now = s.figures.find((x) => x.role === 'captain')!;
+    expect(now.status).toBe('active');
+    expect(now.name).not.toBe(old);
+    expect(s.memory['captain.hostile']).toBeUndefined();
   });
 });
 

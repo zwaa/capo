@@ -97,6 +97,9 @@ import {
   heatAt,
   STANCES,
   moodOf,
+  people,
+  hood,
+  type Who,
 } from '../sim/util';
 import { HEAT_SCALE, INCOME_SCALE, MAP_MODES, MOOD_SCALE, WEALTH_SCALE, WardMap, incomeLabel, moodStep, shortfall } from './map';
 import type { Step } from './map';
@@ -105,7 +108,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v13';
+const SAVE_KEY = 'capo-slice-v14';
 const SPEEDS = [0, 1100, 550, 220];
 
 interface Hot {
@@ -619,6 +622,7 @@ function renderOrders(): string {
   return `
     ${deskPanel()}
     ${lessonCard()}
+    ${peoplePanel()}
     <section><h2>Orders for ${esc(monthName(s.month))}</h2>
       <p class="hint">Each person works down their own list. Hands go to the jobs at the top first, and jobs that get nobody stall. Ongoing jobs carry over each month; one-off jobs drop off when they're done.</p></section>
     ${candidates()}
@@ -952,6 +956,10 @@ document.addEventListener('click', (e) => {
     dismissed.add(`${s.month}:${d.noteHide}`);
     return render();
   }
+  if (d.act === 'people-all') {
+    peopleAll = !peopleAll;
+    return render();
+  }
   if (d.act === 'desk-all') {
     deskAll = !deskAll;
     return render();
@@ -1151,6 +1159,8 @@ const ORDER_VERB: Partial<Record<JobKind, string>> = {
   badmouth: 'Bad-mouth Calloway here',
   block: 'Sign up the whole block',
   guard: 'Guard it',
+  warn: 'Warn them',
+  rough: 'Rough them up',
   hit: 'Hit them',
   wreck: 'Wreck the back room',
   buy: 'Buy it',
@@ -1158,6 +1168,9 @@ const ORDER_VERB: Partial<Record<JobKind, string>> = {
   fitout: 'Fit out a back room',
   phone: 'Put in a telephone',
 };
+
+/** The same three orders, against the owner behind a shop rather than the shop. */
+const OWNER_VERB: Partial<Record<JobKind, string>> = { warn: 'Warn the owner', rough: 'Rough up the owner', hit: 'Hit the owner' };
 
 function closePick(): void {
   picked = null;
@@ -1173,7 +1186,10 @@ function renderPick(): void {
   let html = `<button class="ic close" data-act="pick-close" aria-label="Close">✕</button><div class="pick-info">${describe(b, p)}</div>`;
   const blk = b ? blockId(b) : null;
   if (phase === 'orders') {
-    const ids = [b?.id, p && p.family === 'rival' ? p.id : undefined].filter((x): x is string => !!x);
+    // The place, the owner behind it (a shop), and whoever was clicked (anyone but the boss).
+    const ids = [b?.id, b && !isHome(b) ? `own:${b.id}` : undefined, p && p.role !== 'boss' ? p.id : undefined].filter(
+      (x): x is string => !!x,
+    );
     const orders = ids.flatMap((id) => ordersFor(s, id));
     html += orders.length ? orderRows(orders) : '<p class="hint">Nothing to order here right now.</p>';
   } else if (phase === 'watch') {
@@ -1279,7 +1295,7 @@ function orderRows(orders: ReturnType<typeof ordersFor>): string {
       const branch = BRANCHES.find((x) => x.id === JOBS[o.kind].branch)!.label;
       const target = building(s, o.target) ?? null;
       const extra = o.kind === 'buy' && target ? ` (${money(price(target, 'player'))})` : '';
-      const title = ORDER_VERB[o.kind] ?? JOBS[o.kind].label;
+      const title = (o.target.startsWith('own:') ? OWNER_VERB[o.kind] : undefined) ?? ORDER_VERB[o.kind] ?? JOBS[o.kind].label;
       if (o.queued) {
         const q = person(s, o.queued.person)!;
         const qj = q.jobs.find((j) => j.id === o.queued!.job);
@@ -1302,6 +1318,119 @@ map.onPick = (b: Building | null, p: Person | null, px: number, py: number) => {
 };
 
 /** The details shown on hover and at the top of the orders menu. */
+// ---------------------------------------------------------------- people who matter
+
+/** Show everyone we know, not just the ones who matter right now. */
+let peopleAll = false;
+const PEOPLE_SHOWN = 6;
+const LEVELS: [JobKind, string][] = [
+  ['warn', 'Warn'],
+  ['rough', 'Rough up'],
+  ['hit', 'Hit'],
+];
+const WHO_HEAD: Record<Who, string> = {
+  rival: "Calloway's people",
+  rivalHood: "Calloway's people",
+  figure: 'The police and the press',
+  owner: 'Shopkeepers',
+  ownLt: 'Our own',
+  ownHood: 'Our own',
+};
+
+/** Why someone matters to us, and how much (0: not right now). */
+function standing(x: { id: string; who: Who }): { why: string; score: number } {
+  const m = (k: string) => s.memory[k] ?? 0;
+  const hurt = ['', ' We warned them once.', ' We had them beaten.'][Math.min(2, m(`hurt:${x.id}`))];
+  switch (x.who) {
+    case 'rival': {
+      const p = person(s, x.id)!;
+      const n = m(`trouble:${x.id}`);
+      if (n) return { why: `Moved against our doors ${n === 1 ? 'once' : `${n} times`}.${hurt}`, score: 3 * n };
+      return {
+        why: `${p.role === 'boss' ? 'Runs the Calloway Outfit' : "One of Calloway's lieutenants"}.${hurt}`,
+        score: p.role === 'boss' ? 1 : 0,
+      };
+    }
+    case 'rivalHood':
+      return { why: `In ${first(person(s, hood(s, x.id)!.under)!)}'s crew.${hurt}`, score: 0 };
+    case 'figure': {
+      const role = x.id.slice(4);
+      if (role === 'patrolman') {
+        const paid = m('patrolman.paid');
+        if (m('patrolman.beaten')) return { why: 'We had him beaten. He remembers.', score: 3 };
+        if (m('patrolman.complained')) return { why: 'Complained to the captain about us.', score: 3 };
+        if (paid)
+          return { why: `Taken ${paid} envelope${paid === 1 ? '' : 's'}. The next one is $${200 + 50 * paid}.`, score: paid >= 2 ? 3 : 1 };
+        return { why: 'Walks our hottest beat.', score: 0 };
+      }
+      if (role === 'captain')
+        return m('captain.hostile') > s.month
+          ? { why: "Won't take our money, for now.", score: 3 }
+          : { why: 'Runs the precinct. Takes envelopes, at a price.', score: 0 };
+      if (role === 'reporter') {
+        if (m('reporter.burned')) return { why: 'Has a grudge against us, and a newspaper.', score: 3 };
+        if (m('reporter.paid')) return { why: `Takes our money and keeps asking questions.`, score: 2 };
+        return { why: 'Crime reporter at the Evening Ledger.', score: s.families.player.heat >= 15 ? 1 : 0 };
+      }
+      return { why: 'Walks the beat we pay for.', score: 0 };
+    }
+    case 'owner': {
+      const b = building(s, x.id.slice(4))!;
+      const pays = b.protectedBy === 'player' ? 'Pays us' : b.protectedBy === 'rival' ? 'Pays Calloway' : 'Pays nobody';
+      if (`grudge:${b.id}` in s.memory) return { why: `${pays}, and holds a grudge.${hurt}`, score: 3 };
+      return { why: `${pays}.${hurt}`, score: 0 };
+    }
+    case 'ownLt': {
+      const p = person(s, x.id)!;
+      const talk = s.wire.some((w) => w.text.includes(first(p)));
+      const seems = p.loyalty < 30 ? 'Restless' : p.loyalty < 45 ? 'Grumbling' : '';
+      if (talk || seems)
+        return { why: `${[seems, talk ? 'talked about on the Wire' : ''].filter(Boolean).join('; ')}.${hurt}`, score: 2 + (talk ? 1 : 0) };
+      return { why: `Runs ${branchesOf(s, p).length} branch${branchesOf(s, p).length === 1 ? '' : 'es'} for us.${hurt}`, score: 0 };
+    }
+    case 'ownHood': {
+      const h = hood(s, x.id)!;
+      return h.traits.includes('looselips')
+        ? { why: `Loose lips.${hurt}`, score: 1 }
+        : { why: `In ${first(person(s, h.under)!)}'s crew.${hurt}`, score: 0 };
+    }
+  }
+}
+
+/** The three levels as buttons, or the one already ordered (click to cancel). */
+function levelButtons(id: string): string {
+  const os = ordersFor(s, id);
+  return LEVELS.map(([kind, word]) => {
+    const o = os.find((x) => x.kind === kind);
+    if (!o) return '';
+    if (o.queued)
+      return `<button class="small on" data-pick-del="${o.queued.person}|${o.queued.job}" title="On ${esc(first(person(s, o.queued.person)!))}'s list: click to cancel">${word} ✓</button>`;
+    const by = person(s, o.runner)!;
+    return `<button class="small" data-pick-add="${o.runner}|${kind}|${id}" title="${esc(`${JOBS[kind].hint} By ${by.role === 'boss' ? 'you' : first(by)}.`)}">${word}</button>`;
+  }).join('');
+}
+
+/** Everyone we know, the ones who matter first, each with why and the three levels. */
+function peoplePanel(): string {
+  const all = people(s, 'player').map((x) => ({ ...x, ...standing(x) }));
+  const matter = all.filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+  const row = (x: (typeof all)[number]) =>
+    `<div class="who"><span><b>${esc(x.label)}</b><small>${esc(x.why)}</small></span><span class="who-acts">${levelButtons(x.id)}</span></div>`;
+  let body: string;
+  if (peopleAll) {
+    const heads = [...new Set(Object.values(WHO_HEAD))];
+    body = heads
+      .map((h) => {
+        const xs = all.filter((x) => WHO_HEAD[x.who] === h).sort((a, b) => b.score - a.score);
+        return xs.length ? `<h4 class="sub">${esc(h)}</h4>${xs.map(row).join('')}` : '';
+      })
+      .join('');
+  } else body = matter.slice(0, PEOPLE_SHOWN).map(row).join('') || '<p class="hint">Nobody is giving us trouble. Yet.</p>';
+  return `<section class="people"><h3>People who matter</h3><p class="hint">Anyone can be warned, roughed up or hit. Who they are sets the price.</p>${body}<button class="link" data-act="people-all">${
+    peopleAll ? 'Show only those who matter' : `Show everyone we know (${all.length})`
+  }</button></section>`;
+}
+
 // ---------------------------------------------------------------- the desk
 
 /** Notices dismissed this session (by month and index): they leave the desk and the map. */

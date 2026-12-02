@@ -34,6 +34,7 @@ import {
   building,
   holder,
   moodOf,
+  person,
 } from './util';
 
 /** How often a family that's at odds leans on one of the other side's doors, per month. */
@@ -50,6 +51,8 @@ const BEAT_STOP = 10;
 const MAX_BEATS = 2;
 
 /** Spend on goodwill (a generous stance) only with this much in hand; charity with this much. */
+/** When provoked but not at war, Calloway sends someone to rough up our collector with this chance a month. */
+const ROUGH_CHANCE = 0.2;
 const GENEROUS_FROM = 3000;
 const CHARITY_FROM = 2000;
 
@@ -167,8 +170,12 @@ export function planFamily(s: GameState, f: FamilyId): void {
     .sort((a, b) => Math.min(...active(s, foe).map((p) => dist(p, a)), 99) - Math.min(...active(s, foe).map((p) => dist(p, b)), 99))[0];
   if (aggressive && prized && !enf.jobs.some((j) => j.kind === 'guard')) enf.jobs.push(blankJob(id(), 'guard', prized.id));
   if (fam.grudge) {
-    const victim = targets(s, f, 'hit')[0];
+    const victim = targets(s, f, 'hit').find((x) => person(s, x.id)?.family === foe);
     if (victim) oneOff('hit', victim.id, 'loud');
+  } else if (f === 'rival' && fam.provoked >= 1 && chance(s, ROUGH_CHANCE)) {
+    // Provoked but not at war: beat the man who runs their collections, as a message.
+    const collector = runner(s, foe, 'protection');
+    if (collector.status === 'active' && targets(s, f, 'rough').some((x) => x.id === collector.id)) oneOff('rough', collector.id);
   }
 
   // Supplies: arm everyone, keep a car, hire enough hoods for the lists.

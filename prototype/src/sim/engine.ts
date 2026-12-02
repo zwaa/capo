@@ -6,7 +6,19 @@ import { planFamily } from './ai';
 import { brief } from './brief';
 import { advanceLessons } from './lessons';
 import { chance, int, pick, rand } from './rng';
-import { NICKS, POOL, blankJob, freshMarket, makeHood, makePerson, newGame, notableHood, streetOf } from './setup';
+import {
+  NICKS,
+  OFFICIAL_NAMES,
+  POOL,
+  REPORTERS,
+  blankJob,
+  freshMarket,
+  makeHood,
+  makePerson,
+  newGame,
+  notableHood,
+  streetOf,
+} from './setup';
 import type {
   Branch,
   Building,
@@ -23,6 +35,8 @@ import type {
   SpecialistKind,
   Stance,
   Notice,
+  Figure,
+  FigureRole,
 } from './types';
 import {
   BRANCHES,
@@ -101,6 +115,10 @@ import {
   heatAt,
   hottestHeld,
   cap,
+  about,
+  figure,
+  targetName,
+  whoIs,
   BADMOUTH,
   CHARITY_COST,
   CHARITY_GOODWILL,
@@ -121,6 +139,7 @@ import {
   BEAT_MIN,
   beatPaid,
   nextBlocks,
+  type Who,
 } from './util';
 
 // ---------------------------------------------------------------- small helpers
@@ -251,7 +270,7 @@ function counsel(s: GameState, c: Omit<Card, 'id' | 'day'>): string | undefined 
     case 'grudge':
       return 'Make it right. A man with a cousin at the precinct is worth a hundred dollars of peace.';
     case 'cop':
-      return recall(s, 'kearney.paid') >= 2
+      return recall(s, 'patrolman.paid') >= 2
         ? "He's learned we pay. Every envelope makes the next one fatter."
         : "Pay him once. A patrolman's cheaper than a captain.";
     default:
@@ -637,7 +656,11 @@ export function needFor(s: GameState, f: FamilyId, j: Job, p: Person): number {
       break;
     case 'charity':
     case 'badmouth':
+    case 'warn':
       n = 1;
+      break;
+    case 'rough':
+      n = 2;
       break;
     case 'intimidate':
       n = 2;
@@ -703,6 +726,10 @@ export function allocate(s: GameState, f: FamilyId): void {
       }
       if (j.target && !targets(s, f, j.kind).some((t) => t.id === j.target)) {
         j.stalled = 'Target no longer valid';
+        continue;
+      }
+      if (j.kind === 'payoff' && f === 'player' && (!about(s, 'captain') || recall(s, 'captain.hostile') > s.month)) {
+        j.stalled = about(s, 'captain') ? `${figureName(s, 'captain')} won't take our money` : 'No captain to pay';
         continue;
       }
       if (j.need === 0) continue;
@@ -907,7 +934,8 @@ function schedule(s: GameState): void {
     run.scheduled.push({ day: int(s, from, to), kind, ref });
   // The patrolman comes when HQ is hot or one of our blocks is: whichever is worse.
   const beat = Math.max(pf.heat, hottestHeld(s, 'player'));
-  if (beat >= 15 && chance(s, 0.25 + beat / 150)) add('cop');
+  const cop = about(s, 'patrolman');
+  if (cop && recall(s, 'patrolman.quiet') <= s.month && beat >= 15 && chance(s, 0.25 + beat / 150)) add('cop');
   const supply = members(s, 'player')
     .flatMap((p) => p.jobs)
     .find((j) => j.kind === 'supply' && j.hoods);
@@ -920,8 +948,14 @@ function schedule(s: GameState): void {
     if (s.families.rival.notice && talkers(s).length && chance(s, 0.35)) add('snitch');
     if (ours.some((id) => moodOf(s, 'player', id).goodwill >= LIKED_ASKS) && chance(s, 0.4)) add('favour');
     if (ours.some((id) => resentful(s, id)) && chance(s, 0.5)) add('petition');
-    if (pf.heat >= REPORTER_HEAT && chance(s, 0.4)) add('reporter');
-    if (members(s, 'player').some((p) => p.jobs.some((j) => j.kind === 'beat' && !j.stalled)) && chance(s, 0.3)) add('beatcop');
+    if (about(s, 'reporter') && pf.heat >= REPORTER_HEAT && chance(s, 0.4)) add('reporter');
+    if (
+      about(s, 'beatcop') &&
+      recall(s, 'beatcop.quiet') <= s.month &&
+      members(s, 'player').some((p) => p.jobs.some((j) => j.kind === 'beat' && !j.stalled)) &&
+      chance(s, 0.3)
+    )
+      add('beatcop');
     if (s.families.rival.notice && !s.truce && contestedBlock(s) && chance(s, 0.3)) add('sitdown');
     if (grudges(s).length && chance(s, GRUDGE_CHANCE)) add('grudge');
   }
@@ -940,13 +974,19 @@ function schedule(s: GameState): void {
 }
 
 function targetsPlayer(s: GameState, j: Job): boolean {
-  const b = building(s, j.target);
+  const b = building(s, j.target) ?? building(s, j.target?.startsWith('own:') ? j.target.slice(4) : null);
   if (b) return b.owner === 'player' || b.protectedBy === 'player';
+  if (hood(s, j.target)?.family === 'player') return true;
   return person(s, j.target)?.family === 'player';
 }
 
 function targetPos(s: GameState, j: Job): { x: number; y: number } {
+  const t = j.target ?? '';
+  if (t.startsWith('fig:')) return figurePos(s, t.slice(4) as FigureRole);
+  if (t.startsWith('own:')) return building(s, t.slice(4)) ?? { x: j.x, y: j.y };
   if (isBlockId(j.target)) return (j.kind === 'block' && nextDoor(s, j)) || blockCentre(s, j.target);
+  const h = hood(s, j.target);
+  if (h) return person(s, h.under) ?? { x: j.x, y: j.y };
   return building(s, j.target) ?? person(s, j.target) ?? { x: j.x, y: j.y };
 }
 
@@ -1194,6 +1234,8 @@ function fire(s: GameState, ev: ScheduledEvent): void {
   switch (ev.kind) {
     case 'cop': {
       // He walks the hottest beat we do business on.
+      const cop = about(s, 'patrolman');
+      if (!cop) return;
       const ours = s.buildings.filter((x) => !isHome(x) && (x.owner === 'player' || x.protectedBy === 'player'));
       const top = Math.max(0, ...ours.map((x) => heatAt(s, x)));
       const b = pick(
@@ -1203,31 +1245,31 @@ function fire(s: GameState, ev: ScheduledEvent): void {
       if (!b) return;
       card(s, {
         kind: 'cop',
-        title: recall(s, 'kearney.paid') ? 'Kearney is back' : 'A patrolman is asking questions',
-        text: recall(s, 'kearney.paid')
+        title: recall(s, 'patrolman.paid') ? `${surname(cop)} is back` : 'A patrolman is asking questions',
+        text: recall(s, 'patrolman.paid')
           ? pick(s, [
-              `Patrolman Kearney is back at ${b.name}. Last time's envelope must be spent: he's pricing new shoes.`,
-              `Kearney stopped by ${b.name} and mentioned, to nobody in particular, that the cost of living is something terrible.`,
+              `${cop.name} is back at ${b.name}. Last time's envelope must be spent: he's pricing new shoes.`,
+              `${surname(cop)} stopped by ${b.name} and mentioned, to nobody in particular, that the cost of living is something terrible.`,
             ])
-          : recall(s, 'kearney.complained')
-            ? `Patrolman Kearney is at ${b.name} again, with his notebook and a new friend from the precinct. He remembers you.`
+          : recall(s, 'patrolman.complained')
+            ? `${cop.name} is at ${b.name} again, with his notebook and a new friend from the precinct. He remembers you.`
             : pick(s, [
-                `Patrolman Kearney has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
-                `Patrolman Kearney has taken to standing outside ${b.name} at closing time, rocking on his heels and counting who comes out.`,
-                `Patrolman Kearney asked the owner of ${b.name} who his friends are. Then he asked again, slower.`,
-                `Patrolman Kearney has been asking the kids on ${streetOf(b)} who pays for their sodas.`,
+                `${cop.name} has been in ${b.name} three times this week and hasn't bought a thing. He's writing in a little notebook.`,
+                `${cop.name} has taken to standing outside ${b.name} at closing time, rocking on his heels and counting who comes out.`,
+                `${cop.name} asked the owner of ${b.name} who his friends are. Then he asked again, slower.`,
+                `${cop.name} has been asking the kids on ${streetOf(b)} who pays for their sodas.`,
               ]),
         options: [
           {
             id: 'bribe',
-            label: `Slip him $${kearneyPrice(s)}`,
-            hint: recall(s, 'kearney.paid') ? 'Heat −6. He got more expensive' : 'Heat −6',
-            disabled: pf.cash < kearneyPrice(s),
+            label: `Slip him $${copPrice(s)}`,
+            hint: recall(s, 'patrolman.paid') ? 'Heat −6. He got more expensive' : 'Heat −6',
+            disabled: pf.cash < copPrice(s),
           },
           {
             id: 'lean',
             label: 'Lean on him',
-            hint: recall(s, 'kearney.complained')
+            hint: recall(s, 'patrolman.complained')
               ? 'Last time he went to the captain'
               : 'He might back off. He might complain to the captain.',
           },
@@ -1336,17 +1378,18 @@ function fire(s: GameState, ev: ScheduledEvent): void {
     }
     case 'reporter': {
       const hq = bossOf(s, 'player');
+      const reporter = figureName(s, 'reporter');
       card(s, {
         kind: 'reporter',
-        title: recall(s, 'reporter.paid') || recall(s, 'reporter.burned') ? 'Walt Emery again' : 'A reporter is asking questions',
+        title: recall(s, 'reporter.paid') || recall(s, 'reporter.burned') ? `${reporter} again` : 'A reporter is asking questions',
         text: recall(s, 'reporter.burned')
-          ? 'Walt Emery of the Evening Ledger is back on his feet, with a cane and a grudge. He has been to the courthouse twice this week.'
+          ? `${reporter} of the Evening Ledger is back on their feet, with a cane and a grudge. They have been to the courthouse twice this week.`
           : recall(s, 'reporter.paid')
-            ? 'Walt Emery of the Evening Ledger enjoyed your hospitality last time. He has a new story, and the same thirst.'
+            ? `${reporter} of the Evening Ledger enjoyed your hospitality last time, and has a new story and the same thirst.`
             : pick(s, [
-                'Walt Emery of the Evening Ledger has been asking about the Russo family: who pays whom, and who drives the black sedan.',
-                'Walt Emery, a young man from the Evening Ledger with very clean shoes, has been buying drinks for your cousins. He listens more than he drinks.',
-                "Walt Emery, the Ledger's crime man, has your name in a notebook, and the name of your café. He wants a quote. He'll print one either way.",
+                `${reporter} of the Evening Ledger has been asking about the Russo family: who pays whom, and who drives the black sedan.`,
+                `${reporter} of the Evening Ledger, notebook and very clean shoes, has been buying drinks for your cousins, and listening more than drinking.`,
+                `${reporter}, the Ledger's crime reporter, has your name in a notebook, and the name of your café, and wants a quote. They'll print one either way.`,
               ]),
         options: [
           {
@@ -1375,7 +1418,7 @@ function fire(s: GameState, ev: ScheduledEvent): void {
         kind: 'beatcop',
         title: 'The beat cop wants more',
         text: pick(s, [
-          `Officer Dunne, who walks ${blockName(s, id)}, says the envelope is light. His sergeant has been asking where he eats lunch.`,
+          `${figureName(s, 'beatcop')}, who walks ${blockName(s, id)}, says the envelope is light. His sergeant has been asking where he eats lunch.`,
           `The cop on ${blockName(s, id)} has a new baby and a new opinion about what looking the other way is worth.`,
         ]),
         options: [
@@ -1697,10 +1740,14 @@ function complete(s: GameState, p: Person, j: Job): void {
       return;
     }
     case 'hit': {
+      // A hit on the other family's people is a fight with their crew; on anyone else, it's a job.
       const t = person(s, j.target);
-      if (!t || t.status !== 'active' || t.family === f) return log(s, `${name}'s target went to ground.`, f);
-      return fightFor(s, p, j, t);
+      if (t && t.family !== f) return t.status === 'active' ? fightFor(s, p, j, t) : log(s, `${name}'s target went to ground.`, f);
+      return strike(s, p, j);
     }
+    case 'warn':
+    case 'rough':
+      return strike(s, p, j);
     case 'wreck':
     case 'takeover':
       if (b && b.owner === other(f)) return fightFor(s, p, j, b);
@@ -2054,7 +2101,7 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
     pick(s, ['SHOTS RING OUT ON ', 'NIGHT OF TERROR ON ', 'GANGLAND FLARE-UP ON ']) + streetOf(b ?? att).toUpperCase(),
     `Residents of ${streetOf(b ?? att)} report "a sound like a dozen typewriters" near ${place} at around 2 a.m. ` +
       (told ? `Police later confirmed: ${told}. ` : 'No bodies were found, which police called "a pleasant change." ') +
-      'Captain Hollis assured the public that crime does not pay.',
+      `${figureName(s, 'captain')} assured the public that crime does not pay.`,
     7,
   );
   for (const x of fates) log(s, `${x.text.replace(/ \(/, ': ').replace(/\)$/, '')}.`, x.h.family);
@@ -2169,8 +2216,10 @@ function lean(s: GameState, p: Person, j: Job, b: Building): void {
     p.wins++;
     seasoned(s, j, squadStat(s, j, 'charm') >= squadStat(s, j, 'muscle') ? 'charm' : 'muscle');
     log(s, `${b.name} now pays ${s.families[f].name}, not ${s.families[df].name}. ${who} made the case.`, null);
-    if (df === 'player')
+    if (df === 'player') {
       notice(s, 'rival', 'alarm', `Calloway took ${b.name}`, `${who} leaned on the owner and he switched. It pays Calloway now.`, b);
+      remember(s, `trouble:${p.id}`);
+    }
     // Taking his paying customers adds up: one is a grumble, a few close together and he reaches for worse.
     if (f === 'player') s.families.rival.provoked = Math.min(PROVOKED_MAX, s.families.rival.provoked + 1);
     allocate(s, f);
@@ -2178,7 +2227,10 @@ function lean(s: GameState, p: Person, j: Job, b: Building): void {
     advanceLessons(s);
   } else {
     log(s, `The owner of ${b.name} is more afraid of ${s.families[df].name} than of ${who}. For now.`, null);
-    if (df === 'player') notice(s, 'rival', 'warn', `Calloway leaned on ${b.name}`, 'The owner stuck with us this time.', b);
+    if (df === 'player') {
+      notice(s, 'rival', 'warn', `Calloway leaned on ${b.name}`, 'The owner stuck with us this time.', b);
+      remember(s, `trouble:${p.id}`);
+    }
   }
   if (f === 'player') s.families.rival.notice = true;
 }
@@ -2318,8 +2370,269 @@ function badNight(s: GameState, text: string, at: { x: number; y: number }): voi
   });
 }
 
-/** What Kearney and the reporter cost: more every time they've been paid. */
-const kearneyPrice = (s: GameState) => 200 + 50 * recall(s, 'kearney.paid');
+// ---------------------------------------------------------------- warning, roughing up and hitting people
+
+/** Heat where it happens for a warning, a beating and a killing, by who it's done to. */
+const STRIKE_HEAT: Record<Who, [number, number, number]> = {
+  rival: [3, 8, 18],
+  rivalHood: [2, 6, 14],
+  ownLt: [0, 3, 10],
+  ownHood: [0, 2, 8],
+  figure: [4, 15, 35],
+  owner: [3, 8, 15],
+};
+/** Odds a beating or a killing comes off, against someone without a crew round them. */
+const ROUGH_ODDS = 0.85;
+const HIT_ODDS = 0.8;
+/** How much each level shakes the loyalty of our other lieutenants when we turn on one of our own. */
+const CLOSE_TO_HOME = [0, 2, 5, 10];
+
+/** Warn, rough up or hit someone. Who they are sets the price, and everyone round them reacts. */
+function strike(s: GameState, p: Person, j: Job): void {
+  const f = p.family;
+  const level = j.kind === 'warn' ? 1 : j.kind === 'rough' ? 2 : 3;
+  const id = j.target!;
+  const who = whoIs(s, f, id);
+  const name = targetName(s, id);
+  const by = squadNames(s, j) || first(p);
+  const at = targetPos(s, j);
+  if (!who) return log(s, `${by} couldn't find ${name}.`, f);
+  const ours = j.squad.map((x) => hood(s, x)).filter((h): h is Hood => !!h);
+  // Beatings and killings can go wrong: the target's crew fights back, or they slip away.
+  if (level >= 2) {
+    const t = who === 'rival' ? person(s, id)! : null;
+    const ok = t
+      ? chance(s, brawn(workers(s, j.squad)) / (brawn(workers(s, j.squad)) + brawn([t, ...ready(s, t)]) * 0.8))
+      : chance(s, level === 3 ? HIT_ODDS : ROUGH_ODDS);
+    if (!ok) {
+      const hurt = bruise(s, ours, 1);
+      addHeat(s, f, Math.ceil(STRIKE_HEAT[who][level - 1] / 2), `A botched job on ${name}`, at);
+      s.memory[`hurt:${id}`] = Math.max(recall(s, `hurt:${id}`), 1);
+      log(s, `${by} went after ${name} and came away with nothing${hurt.length ? `; ${hurt.join(' and ')} got hurt` : ''}.`, f);
+      return;
+    }
+  }
+  const verb = ['', 'Warned', 'Roughed up', 'Hit'][level];
+  addHeat(s, f, STRIKE_HEAT[who][level - 1], `${verb} ${name}`, at);
+  s.memory[`hurt:${id}`] = Math.max(recall(s, `hurt:${id}`), Math.min(level, 2));
+  seasoned(s, j);
+  switch (who) {
+    case 'rival': {
+      const t = person(s, id)!;
+      const them = s.families[t.family];
+      them.notice = true;
+      them.provoked = Math.min(PROVOKED_MAX, them.provoked + level);
+      if (level === 2) wound(s, t);
+      if (level === 3) {
+        kill_(s, t);
+        them.grudge = true;
+      }
+      addMood(s, f, at, 'fear', 2 * level, `${verb} ${name}`);
+      log(s, `${by} ${['', 'had a word with', 'beat', 'killed'][level]} ${name}.`, f);
+      break;
+    }
+    case 'rivalHood': {
+      const h = hood(s, id)!;
+      const them = s.families[h.family];
+      them.notice = true;
+      them.provoked = Math.min(PROVOKED_MAX, them.provoked + level - 1);
+      if (level === 1) h.loyalty = Math.max(0, h.loyalty - 10);
+      if (level === 2) {
+        h.status = 'wounded';
+        h.recover = 1;
+      }
+      if (level === 3) {
+        h.status = 'dead';
+        them.grudge = true;
+      }
+      log(s, `${by} ${['', 'warned off', 'beat', 'killed'][level]} ${name}.`, f);
+      break;
+    }
+    case 'ownLt': {
+      const t = person(s, id)!;
+      if (level === 1) {
+        t.loyalty = Math.max(0, t.loyalty - 10);
+        // A plotter warned may lose his nerve. Or it may be the last straw.
+        if (t.plotting && chance(s, 0.6)) t.plotting = false;
+      }
+      if (level === 2) {
+        wound(s, t);
+        t.loyalty = Math.max(0, t.loyalty - 25);
+        t.plotting = false;
+      }
+      if (level === 3) {
+        kill_(s, t);
+        addHeat(s, f, 6, `Papers ask what happened to ${name}`);
+      }
+      for (const m of lieutenants(s, f)) if (m !== t) m.loyalty = Math.max(0, m.loyalty - CLOSE_TO_HOME[level]);
+      log(s, `${by} ${['', 'had a word with', 'beat', 'killed'][level]} ${name}. The others noticed.`, f);
+      break;
+    }
+    case 'ownHood': {
+      const h = hood(s, id)!;
+      const mates = s.hoods.filter((x) => x !== h && x.under === h.under && x.status !== 'dead');
+      if (level === 1) {
+        h.loyalty = Math.max(0, h.loyalty - 10);
+        if (h.traits.includes('looselips') && chance(s, 0.5)) h.traits = h.traits.filter((x) => x !== 'looselips');
+      }
+      if (level === 2) {
+        h.status = 'wounded';
+        h.recover = 1;
+        h.loyalty = Math.max(0, h.loyalty - 20);
+      }
+      if (level === 3) h.status = 'dead';
+      for (const m of mates) m.loyalty = Math.max(0, m.loyalty - [0, 0, 3, 8][level]);
+      for (const m of lieutenants(s, f)) m.loyalty = Math.max(0, m.loyalty - [0, 0, 0, 3][level]);
+      log(s, `${by} ${['', 'had a word with', 'beat', 'killed'][level]} ${name}. The crew noticed.`, f);
+      break;
+    }
+    case 'figure': {
+      const x = figure(s, id.slice(4) as FigureRole)!;
+      strikeFigure(s, f, x, level);
+      break;
+    }
+    case 'owner': {
+      const b = building(s, id.slice(4))!;
+      if (level === 1) {
+        addMood(s, f, b, 'fear', 5, `${name} warned`);
+        addMood(s, f, b, 'goodwill', -2, `${name} warned`);
+        if (chance(s, 0.5)) delete s.memory[`grudge:${b.id}`];
+      }
+      if (level === 2) {
+        roughed(s, f, b);
+        addMood(s, f, b, 'fear', 4, `${name} beaten`);
+        if (holder(b) === f) s.memory[`grudge:${b.id}`] = s.month;
+      }
+      if (level === 3) {
+        addMood(s, f, b, 'fear', 15, `${name} killed`);
+        addMood(s, f, b, 'goodwill', -15, `${name} killed`);
+        delete s.memory[`grudge:${b.id}`];
+        if (b.protectedBy === other(f)) b.protectedBy = null;
+        story(
+          s,
+          `SHOPKEEPER FOUND IN RIVER`,
+          `The owner of ${b.name} on ${streetOf(b)} was pulled from the river on Thursday. Police have no suspects. The street has several, and is keeping quiet about all of them.`,
+          7,
+        );
+      }
+      log(s, `${by} ${['', 'had a word with', 'beat', 'killed'][level]} ${name}.`, f);
+      break;
+    }
+  }
+  allocate(s, 'player');
+  allocate(s, 'rival');
+}
+
+/** Heat on every block a family does business on: the police closing ranks. */
+function closeRanks(s: GameState, f: FamilyId, n: number, why: string): void {
+  for (const id of allBlocks(s)) if (blockBuildings(s, id).some((b) => holder(b) === f)) addBlockHeat(s, id, n, why, f);
+}
+
+/** Touching the police or the press: they remember, and the whole force (or the whole paper) reacts. */
+function strikeFigure(s: GameState, f: FamilyId, x: Figure, level: number): void {
+  const role = x.role;
+  const by = f === 'player' ? 'our people' : "Calloway's people";
+  if (level === 1) {
+    if (role === 'patrolman' || role === 'beatcop') {
+      s.memory[`${role}.quiet`] = s.month + 2;
+      remember(s, `${role}.scared`);
+      addHeat(s, f, 4, `${x.name} warned off`);
+    } else if (role === 'captain') {
+      s.memory['captain.hostile'] = s.month + 2;
+      addHeat(s, f, 10, `${x.name} insulted`);
+    } else if (chance(s, 0.5)) addHeat(s, f, -3, `${x.name} dropped the story`);
+    else {
+      remember(s, 'reporter.burned');
+      addHeat(s, f, 8, `${x.name} warned, and wrote about it`);
+      story(s, 'LEDGER REPORTER THREATENED', `"I was told to mind my own business," writes our correspondent. "This is my business."`, 6);
+    }
+    log(s, `${by} had a word with ${x.name}.`, f);
+    return;
+  }
+  if (level === 2) {
+    x.status = 'wounded';
+    x.recover = 2;
+    if (role === 'patrolman') {
+      remember(s, 'patrolman.beaten');
+      addHeat(s, f, 10, `${x.name} beaten: the force takes it personally`);
+      closeRanks(s, f, 5, 'Police closing ranks');
+    } else if (role === 'beatcop') {
+      addHeat(s, f, 6, `${x.name} beaten`);
+      closeRanks(s, f, 3, 'Police closing ranks');
+    } else if (role === 'captain') {
+      s.memory['captain.hostile'] = s.month + 4;
+      addHeat(s, f, 25, `${x.name} beaten`);
+      closeRanks(s, f, 8, 'A crackdown');
+    } else {
+      remember(s, 'reporter.burned');
+      addHeat(s, f, 12, `${x.name} beaten`);
+      story(
+        s,
+        'LEDGER REPORTER TAKES A FALL',
+        `Our correspondent was found at the foot of a flight of stairs on Tuesday evening. ${x.name} is resting, and writing.`,
+        8,
+      );
+    }
+    log(s, `${by} beat ${x.name}. They'll be laid up a while, and the department knows who to thank.`, f);
+    return;
+  }
+  x.status = 'dead';
+  const [hq, blocks] = role === 'captain' ? [50, 20] : role === 'patrolman' ? [30, 15] : role === 'beatcop' ? [20, 10] : [40, 10];
+  addHeat(s, f, hq, `${x.name} killed`);
+  closeRanks(s, f, blocks, 'A crackdown');
+  story(
+    s,
+    role === 'reporter' ? 'LEDGER REPORTER FOUND DEAD' : `${x.name.toUpperCase()} FOUND IN RIVER`,
+    role === 'reporter'
+      ? `${x.name} of this newspaper was found in an alley off the waterfront. The Ledger will not be silenced, and will name names.`
+      : `${x.name} did not report for duty on Monday and was found on Wednesday. The Commissioner promises "every resource." For once, he may mean it.`,
+    10,
+  );
+  log(s, `${by} killed ${x.name}. The city will not let this go.`, f);
+}
+
+/** A dead official or reporter is replaced next month, by someone who knows why the job came open. */
+function replaceFigure(s: GameState, x: Figure): void {
+  const taken = new Set(s.figures.map((y) => surname(y)));
+  if (x.role === 'reporter')
+    x.name = pick(
+      s,
+      REPORTERS.filter((n) => n !== x.name),
+    );
+  else {
+    const title = x.role === 'patrolman' ? 'Patrolman' : x.role === 'beatcop' ? 'Officer' : 'Captain';
+    x.name = `${title} ${pick(
+      s,
+      OFFICIAL_NAMES.filter((n) => !taken.has(n)),
+    )}`;
+  }
+  x.status = 'active';
+  x.recover = 0;
+  for (const k of Object.keys(s.memory)) if (k.startsWith(`${x.role}.`)) delete s.memory[k];
+  s.memory[`${x.role}.wary`] = 1;
+  s.run?.news.push({
+    headline: `NEW FACE AT THE ${x.role === 'reporter' ? 'LEDGER' : 'PRECINCT'}`,
+    body: `${x.name} takes up the post, and says they know exactly why it came open.`,
+    weight: 4,
+  });
+}
+
+/** Where the officials and the press can be found. */
+function figurePos(s: GameState, role: FigureRole): { x: number; y: number } {
+  if (role === 'captain') return { x: Math.floor(s.width / 2), y: 0 };
+  if (role === 'reporter') return { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+  const ours = allBlocks(s).filter((id) => blockBuildings(s, id).some((b) => holder(b) === 'player'));
+  const beat = members(s, 'player')
+    .flatMap((m) => m.jobs)
+    .find((x) => x.kind === 'beat' && x.target)?.target;
+  const id = role === 'beatcop' && beat ? beat : ours.sort((a, b) => (s.blockHeat[b] ?? 0) - (s.blockHeat[a] ?? 0))[0];
+  return id ? blockCentre(s, id) : { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+}
+const surname = (x: Figure) => x.name.split(' ').at(-1)!;
+const figureName = (s: GameState, role: FigureRole) => figure(s, role)?.name ?? 'the police';
+
+/** What the patrolman and the reporter cost: more every time they've been paid. */
+const copPrice = (s: GameState) => 200 + 50 * recall(s, 'patrolman.paid');
 const reporterPrice = (s: GameState) => DRINK_COST + 75 * recall(s, 'reporter.paid');
 /** Places whose owners we roughed up a while ago and who still pay us: where a grudge can surface. */
 function grudges(s: GameState): Building[] {
@@ -2517,22 +2830,22 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
     }
     case 'cop': {
       if (optionId === 'bribe') {
-        spend(s, 'player', kearneyPrice(s), 'Patrolman Kearney');
-        addHeat(s, 'player', -6, 'Patrolman Kearney paid off');
-        remember(s, 'kearney.paid');
+        spend(s, 'player', copPrice(s), figureName(s, 'patrolman'));
+        addHeat(s, 'player', -6, `${figureName(s, 'patrolman')} paid off`);
+        remember(s, 'patrolman.paid');
       } else if (optionId === 'lean') {
         // He's slower to scare the second time.
-        if (chance(s, recall(s, 'kearney.complained') ? 0.3 : 0.5)) {
-          addHeat(s, 'player', -3, 'Patrolman Kearney scared off');
-          remember(s, 'kearney.scared');
+        if (chance(s, recall(s, 'patrolman.complained') ? 0.3 : 0.5)) {
+          addHeat(s, 'player', -3, `${figureName(s, 'patrolman')} scared off`);
+          remember(s, 'patrolman.scared');
         } else {
-          addHeat(s, 'player', 12, 'Patrolman Kearney complained to the captain');
-          remember(s, 'kearney.complained');
+          addHeat(s, 'player', 12, `${figureName(s, 'patrolman')} complained to the captain`);
+          remember(s, 'patrolman.complained');
         }
       } else if (b && b.owner === 'player' && b.racket && chance(s, 0.4)) {
         b.raided = true;
-        addHeat(s, 'player', 4, `Kearney's raid on ${b.name}`, b);
-        log(s, `Kearney came back with friends. ${b.name} is shut.`, 'player');
+        addHeat(s, 'player', 4, `${figureName(s, 'patrolman')}'s raid on ${b.name}`, b);
+        log(s, `${figureName(s, 'patrolman')} came back with friends. ${b.name} is shut.`, 'player');
       }
       break;
     }
@@ -2673,7 +2986,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
     }
     case 'reporter': {
       if (optionId === 'drink') {
-        spend(s, 'player', reporterPrice(s), 'Walt Emery, refreshed');
+        spend(s, 'player', reporterPrice(s), `${figureName(s, 'reporter')}, refreshed`);
         addHeat(s, 'player', -6, 'The Ledger softened its story');
         remember(s, 'reporter.paid');
       } else if (optionId === 'scare') {
@@ -2863,6 +3176,10 @@ export function endMonth(s: GameState): void {
     }
   }
   s.hoods = s.hoods.filter((h) => h.status !== 'dead');
+  for (const x of s.figures) {
+    if (x.status === 'wounded' && --x.recover <= 0) x.status = 'active';
+    else if (x.status === 'dead') replaceFigure(s, x);
+  }
   freshMarket(s);
   for (const p of s.people) {
     p.jobs = p.jobs.filter((j) => !j.done && !j.auto);
@@ -2987,7 +3304,7 @@ function settle(s: GameState, f: FamilyId): void {
 
   // Costs.
   const pay = jobOf(s, f, 'payoff');
-  if (fam.captain && pay) spend(s, f, Math.max(150, 250 - pay.p.charm * 10), 'Captain Hollis');
+  if (fam.captain && pay) spend(s, f, Math.max(150, 250 - pay.p.charm * 10), figureName(s, 'captain'));
   for (const p of members(s, f)) {
     for (const j of p.jobs.filter((x) => x.kind === 'beat' && x.target && !x.stalled)) {
       const id = j.target!;

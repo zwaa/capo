@@ -26,7 +26,9 @@ export type JobKind =
   | 'beat'
   | 'charity'
   | 'intimidate'
-  | 'badmouth';
+  | 'badmouth'
+  | 'warn'
+  | 'rough';
 
 /** What a person's idle hoods do when nothing on the list needs them. */
 export type IdleOrder = 'rest' | 'patrol' | 'canvass';
@@ -298,6 +300,15 @@ export interface Notice {
   at: { x: number; y: number } | null;
 }
 
+/** The officials and the press: named people outside the families, one of each, replaced if they die. */
+export type FigureRole = 'patrolman' | 'beatcop' | 'captain' | 'reporter';
+export interface Figure {
+  role: FigureRole;
+  name: string;
+  status: 'active' | 'wounded' | 'dead';
+  recover: number;
+}
+
 /** A month in numbers, kept for comparisons and trends. */
 export interface MonthSummary {
   month: number;
@@ -351,11 +362,15 @@ export interface GameState {
   lessons: { on: boolean; index: number };
   stats: Stats;
   /**
-   * What people remember about us, as counters and months: "kearney.paid" (envelopes taken),
-   * "kearney.scared", "kearney.complained", "reporter.paid", "reporter.burned", and "grudge:<building id>"
-   * (the month we roughed its owner up). Cards read these to come back different.
+   * What people remember about us, as counters and months: "patrolman.paid" (envelopes taken),
+   * "patrolman.scared", "patrolman.complained", "patrolman.beaten", "patrolman.quiet" (no visits before this
+   * month), "reporter.paid", "reporter.burned", "captain.hostile" (won't take money before this month),
+   * "trouble:<person id>" (moves against us), "hurt:<target id>" (worst we did: 1 warned, 2 roughed up) and
+   * "grudge:<building id>" (the month we roughed its owner up). Cards read these to come back different.
    */
   memory: Record<string, number>;
+  /** The patrolman, the beat cop, the captain and the reporter (target ids "fig:<role>"). */
+  figures: Figure[];
   /** A truce with Calloway over one block, until the start of a month: neither side leans on the other's doors there. */
   truce: { block: string; until: number } | null;
   /** The boss's desk: what last month left to deal with (rebuilt at each month end). */

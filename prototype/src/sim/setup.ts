@@ -33,6 +33,23 @@ const FRONTS: { front: string; suits: Racket }[] = [
 
 const HOMES = ['Tenement', 'Rowhouses', 'Boarding House', 'Walk-up', 'Tenement'];
 
+/** Surnames for the police, and names for the Evening Ledger's crime reporter: a new set each run. */
+export const OFFICIAL_NAMES = [
+  'Kearney',
+  'Dunne',
+  'Hollis',
+  'Sullivan',
+  'Brady',
+  'Moran',
+  'Keogh',
+  'Garrity',
+  'Feeney',
+  'Halloran',
+  'Quill',
+  'Mulcahy',
+];
+export const REPORTERS = ['Walt Emery', 'Harriet Vance', 'Leo Marsh', 'Nell Corrigan', 'Arthur Penn', 'Dot Whitlock'];
+
 const SURNAMES = [
   'Novak',
   'Rosa',
@@ -597,6 +614,12 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     notices: [],
     truce: null,
     memory: {},
+    figures: [
+      { role: 'patrolman', name: `Patrolman ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'beatcop', name: `Officer ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'captain', name: `Captain ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'reporter', name: pick(h, REPORTERS), status: 'active', recover: 0 },
+    ],
     briefing: null,
     history: [],
     moodLog: [],
