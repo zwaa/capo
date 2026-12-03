@@ -41,7 +41,7 @@ When pillars conflict, the higher one wins.
 ## 4. Structure of a run
 
 - **Span:** the Prohibition age runs January 1927 to December 1933 (Repeal), a **hard end to the age**. The run can stop there or carry on into the next age (§14).
-- **Turn length:** **one month**, which gives about 84 turns at 2–4 minutes each, or roughly 3–5 hours. Unexpected events can interrupt the month for a **Change of Plans** (§5.5). **Turns lengthen as the family grows:** once you run the city, turns become quarterly, and the layers of command below you (§5.7) handle the months in between.
+- **Turn length:** **one week** while you work the street. A month was too much to plan at street level: a sign-up, a guard and a counter-move all happen inside one turn, so you set them up blind. Each week you read a weekly edition, give orders and watch seven days. **The books stay monthly:** protection, wages, rent, cuts, the ledger, mood and the cooling of heat all settle at month end, so the economy keeps its monthly numbers. Unexpected events can still interrupt a week for a **Change of Plans** (§5.5). **Turns lengthen as the family grows:** monthly once lieutenants hold whole wards, quarterly once you run the city, with the layers of command below you (§5.7) handling the time in between. (Changed from monthly turns, 2026-12-03.)
 - **Fixed historical events** give each run its shape. These are fictionalised and contain no real people:
   - **Oct 1929: the Crash.** Legit businesses lose value, desperate people make good recruits, and gambling and loansharking boom.
   - **1931: a federal tax case** against a big-name boss sets precedent, and unexplained wealth becomes a serious risk from then on.
@@ -151,6 +151,13 @@ A street outfit and a city-wide family can't be run the same way, so **layers of
 - **The capo writes the job lists for the people under him,** in his own style: a *Hothead* adds hits, a *Cautious* one plays it safe. You can look at them any time.
 - **Reports are honest.** You always see the true state of the family. The challenge is acting on it through people with their own ideas, not finding out what's going on.
 - **Cards come up the chain** (§5.4): in a quarterly turn, a capo asks how to handle something, and if you don't answer, he acts on his own.
+
+**Patches: coarse jobs for a lieutenant's turf.** Keeping each block happy, converting its doors and defending it against rivals is too much to order job by job once you hold more than a street. So a lieutenant can be given a **patch** (a set of blocks, usually the ones they hold) with one **stance**:
+- **Grow:** collect, then sign up the doors that pay nobody, then lean on rival doors next to the patch.
+- **Hold:** collect, guard what's hit, keep goodwill up where it's slipping, answer rival pressure on the patch.
+- **Milk:** collect hard and let fear do the work. More money now, goodwill slides.
+
+Each week the lieutenant turns the stance into ordinary jobs for their own crew (the same jobs you could order), in their own style, and the orders screen shows what they chose. Anything you order by hand goes on top. Rivals run patches the same way. A patch is the first rung of §5.7: the boss gives bigger jobs, and the people below fill in the detail.
 
 ---
 
@@ -462,6 +469,8 @@ After that the lessons switch off, and the run carries on in the same city. Less
 *v1 and v2 are built and playable (see `prototype/README.md`). Playtesting led to the areas-and-jobs model (§5.2) and starting from nothing (§4, §16). v2 rebuilds the slice around them:*
 - **v2:** one ward, one established rival, **twelve months** (all of 1927), starting with the boss and two hoods. Four areas split into nine branches, with lieutenants taking one to three branches each, ranked job lists, hoods as capacity, the boss on the map, protection separate from property, counted guns, cars and liquor, and the tutorial lessons. Fixing is kept light (the precinct captain). Four specialists: recruiter, armourer, mechanic and lawyer. Change of Plans, react cards, heat, the Wire and the Morning Edition carry over from v1.
 
+- **v3 (scale):** built in three steps. **Weekly turns** (seven days, four weeks to the month, books settled monthly, a weekly edition and weekly telegrams), then **a bigger city** (four wards, two or three rival families, map pan and zoom), then **patches** (§5.7). Six months, January to June 1927. Test: does a week feel plannable, and does running several wards through lieutenants feel like running a family rather than a street?
+
 *v1 scope:*
 **Goal: prove the core loop is fun before building anything else.**
 - **One ward, one rival family (the Bootlegger), three lieutenants each side, six months** (Jan–Jun 1927).
@@ -487,6 +496,8 @@ After that the lessons switch off, and the run carries on in the same city. Less
 12. **Hiring specialists in person.** How many candidates per post, how often they come through, how long a boss's interview takes, and when a fired specialist becomes a risk (§6.4)?
 13. **How deep do characters go?** Which people get full opinions and memories (lieutenants and officials surely; every shopkeeper?), and how is that shown without drowning the player (§6.7)? How many authored notables does a run need for the cast to feel new (§6.8)?
 14. **Fear and goodwill in people.** How many individuals does a block hold (each door, or a few voices: the landlord, the shopkeepers, the priest)? How far does each kind of action reach, and how fast do feelings spread between neighbours (§7.1)?
+15. **How long is a week?** Is seven days enough to see a plan play out, or do most jobs now span turns? Does the weekly edition have enough to say, or should quiet weeks skip it?
+16. **Patches.** Is one stance per patch enough, or do players want a mix (Hold the docks, Grow uptown)? How much should a lieutenant's personality bend the stance?
 
 The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-grand-strategy.md](IDEAS-grand-strategy.md).
 
@@ -507,7 +518,7 @@ The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-gran
 | Run length | Variable. One age (Prohibition) is 3–5 hours in a procedurally generated city; a campaign can run on through later ages, towards a century in one city |
 | Command model | Hybrid: lieutenants by default, costly direct orders |
 | Watch phase | Fast map simulation + 2–5 react cards per month |
-| Turn length | Monthly while small; quarterly once you run the city |
+| Turn length | ~~Monthly while small; quarterly once you run the city~~ Weekly while you work the street, monthly once lieutenants hold wards, quarterly once you run the city. The books (income, wages, mood, heat cooling, the ledger) settle monthly whatever the turn length (2026-12-03: a month was too long to plan at street level) |
 | Mid-month response | Change of Plans: big events pause the month for re-issuing orders; speed depends on telephones and runners |
 | Boss creation | One origin + two traits |
 | Meta-progression | Dropped (2026-11-21). No roguelite layer: replay comes from the city, rivals and ages. Every ending is still a front page |
@@ -555,4 +566,6 @@ The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-gran
 | Notices (the desk) | What last month left to deal with, built at month end: things that happened to us (Calloway took or leaned on a door, broke windows on or bad-mouthed us on our blocks, signed up a shop next to our turf; a door stopped paying; raids, an HQ raid) and what the ward's state says (HQ heat near the raid line, hot blocks we do business on, doors not collected, back rooms nobody ran). Worst first. Shown in the Morning Edition, kept on the orders screen with Show (switches to the map mode that explains it) and dismiss, and marked on the map (2026-11-27) |
 | Layers of command | Grow with the family: promoted capos get lieutenants of their own. Same job lists, bigger jobs; capos write their people's lists. Honest reports. Reach down freely while small, at a rising cost later. Cards come up the chain |
 | Map modes | Turf, fear and goodwill, heat, who holds what, income. Light hints on the normal map |
+| Scale of the prototype (v3) | Four wards (about 36 blocks, 180 places) with two or three rival families, each with a home ward; weekly turns over six months (24 weeks of four to the month); map pan and zoom. The one-ward city was too small to show the game (2026-12-03) |
+| Patches (coarse jobs) | A lieutenant can be given a patch of blocks with a stance (Grow, Hold, Milk) and turns it into ordinary jobs each week; hand-ordered jobs go on top. Chosen over a better block panel first, because it scales to a bigger city; a block panel may follow (2026-12-03) |
 | Rival grievances | Taken blocks, insults and broken deals. Looser than grand-strategy war rules: ganging up on one family costs little reputation |
