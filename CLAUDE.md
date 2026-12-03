@@ -67,7 +67,9 @@ look at it in the browser (desktop and phone width) or say that you didn't.
 
 ## Game design context (what affects code)
 
-- Monthly turns. A month runs day by day; any day can raise a **card** (a decision) that pauses it.
+- Weekly turns, monthly books. A month is four weeks of seven days (`WEEK`, `WEEKS` in `util.ts`); it runs day by day and
+  stops at each week's end for orders (`stepDay` returns `'week'`, `startWeek` carries on). Money, mood and heat cooling settle
+  at month end. Any day can raise a **card** (a decision) that pauses it. Monthly odds in the AI are scaled when it plans weekly.
   Big events offer a **Change of Plans**; orders reach lieutenants by telephone at once or by runner later.
 - People: the boss and lieutenants run branches; **hoods** are named, with stats and experience, and work
   in crews. Lieutenants are only ever promoted from hoods.

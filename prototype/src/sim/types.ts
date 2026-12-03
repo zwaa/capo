@@ -252,6 +252,10 @@ export interface ScheduledEvent {
 
 export interface MonthRun {
   day: number;
+  /** Weeks of this month already played. */
+  weeksDone: number;
+  /** Stopped at a week's end, waiting for orders. */
+  paused: boolean;
   queue: Card[];
   scheduled: ScheduledEvent[];
   changesLeft: number;

@@ -29,13 +29,27 @@ export const MONTHS = [
   'November',
   'December',
 ];
-export const DAYS = 30;
+/** A month is four weeks: you give orders each week, and the books settle at month end. */
+export const WEEK = 7;
+export const WEEKS = 4;
+export const DAYS = WEEK * WEEKS;
 export const LT_CAP = 6;
 export const MAX_BRANCHES = 3;
 
 export function monthName(m: number): string {
   return `${MONTHS[m % 12]} ${1927 + Math.floor(m / 12)}`;
 }
+
+/** Which week of the month we're giving orders for (0-based): the weeks already played this month. */
+export const weekOf = (s: GameState): number => (s.run ? s.run.weeksDone : 0);
+/** Weeks since the game began, counting this one from 1. */
+export const weekNo = (s: GameState): number => s.month * WEEKS + weekOf(s) + 1;
+/** "the week of March 8, 1927". */
+export function weekName(s: GameState): string {
+  return `the week of ${MONTHS[s.month % 12]} ${weekOf(s) * WEEK + 1}, ${1927 + Math.floor(s.month / 12)}`;
+}
+/** Orders can change: before a month starts, or at a week's end. */
+export const atOrders = (s: GameState): boolean => !s.run || s.run.paused;
 
 /** Street names by map row (setup.ts uses the same list for addresses). */
 export const STREET_NAMES = [

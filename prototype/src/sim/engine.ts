@@ -41,6 +41,8 @@ import type {
 import {
   BRANCHES,
   DAYS,
+  WEEK,
+  atOrders,
   FITOUT_COST,
   INCOME,
   LEGIT_TRADE,
@@ -437,7 +439,7 @@ export function assignBranch(s: GameState, f: FamilyId, b: Branch, personId: str
 export function moveHood(s: GameState, hoodId: string, toId: string): void {
   const h = hood(s, hoodId);
   const p = person(s, toId);
-  if (!h || !p || h.family !== p.family || s.run || p.status === 'dead' || p.status === 'defected') return;
+  if (!h || !p || h.family !== p.family || !atOrders(s) || p.status === 'dead' || p.status === 'defected') return;
   h.under = p.id;
   allocate(s, p.family);
 }
@@ -512,7 +514,7 @@ export const DEMOTE_LOYALTY = 25;
 
 export function canAct(s: GameState, a: BossAction): string | null {
   const fam = s.families.player;
-  if (s.run || s.over) return 'Not now.';
+  if (!atOrders(s) || s.over) return 'Not now.';
   // Taking on someone who came asking is free; everything else is a meeting.
   if (a.kind === 'enlist') return s.candidates.includes(a.pool) ? null : 'Not available.';
   if (fam.actions <= 0) return 'No meetings left this month.';
@@ -651,7 +653,7 @@ export function demote(s: GameState, l: Person): Hood {
 
 /** Let a hood go, between months. One with loose lips talks on the way out. */
 export function fireHood(s: GameState, f: FamilyId, id: string): string | null {
-  if (s.run) return 'Not in the middle of a month.';
+  if (!atOrders(s)) return 'Not in the middle of a week.';
   const h = hood(s, id);
   if (!h || h.family !== f) return 'Not one of ours.';
   s.hoods = s.hoods.filter((x) => x !== h);
@@ -814,6 +816,8 @@ export function startMonth(s: GameState): void {
   s.moodLog = [];
   s.run = {
     day: 0,
+    weeksDone: 0,
+    paused: false,
     queue: [],
     scheduled: [],
     changesLeft: 2,
@@ -1048,13 +1052,18 @@ export function signupOdds(s: GameState, f: FamilyId, j: Job, b: Building): numb
 
 // ---------------------------------------------------------------- the day loop
 
-export type StepResult = 'card' | 'continue' | 'done';
+export type StepResult = 'card' | 'continue' | 'week' | 'done';
 
 export function stepDay(s: GameState): StepResult {
   const run = s.run;
   if (!run) return 'done';
   if (run.queue.length) return 'card';
   if (run.day >= DAYS) return 'done';
+  if (run.paused) return 'week';
+  if (run.day > 0 && run.day % WEEK === 0 && run.weeksDone < run.day / WEEK) {
+    endWeek(s);
+    return 'week';
+  }
   const d = ++run.day;
 
   for (const p of s.people) {
@@ -2808,6 +2817,54 @@ function rivalRespond(s: GameState, b?: Building): void {
   else applyJobs(s, c.p, jobs, c.r.kind as 'now' | 'phone');
 }
 
+// ---------------------------------------------------------------- weeks
+
+/** The paper for the week just gone: its biggest stories, or a quiet week. */
+function edition(s: GameState): void {
+  s.news = [...s.run!.news].sort((a, b) => b.weight - a.weight).slice(0, 6);
+  if (!s.news.length)
+    s.news = [
+      {
+        headline: 'QUIET WEEK IN THE WARD',
+        body: 'Police report "nothing of note." Several shopkeepers report the same, a little too quickly.',
+        weight: 1,
+      },
+    ];
+}
+
+/** A week's end inside the month: the paper and the desk, then orders. The books wait for the month's end. */
+function endWeek(s: GameState): void {
+  const run = s.run!;
+  run.weeksDone = run.day / WEEK;
+  run.paused = true;
+  for (const p of s.people) p.jobs = p.jobs.filter((j) => !j.done);
+  planFamily(s, 'rival');
+  wire(s);
+  s.notices = desk(s, run.notices);
+  edition(s);
+  run.notices = [];
+  run.news = [];
+  for (const f of ['player', 'rival'] as const) allocate(s, f);
+  advanceLessons(s);
+}
+
+/** Back to the street after a week's orders. Jobs already under way keep their progress; new ones set out from where their runner is. */
+export function startWeek(s: GameState): void {
+  const run = s.run;
+  if (!run || !run.paused || s.over) return;
+  run.paused = false;
+  for (const p of s.people)
+    for (const j of p.jobs) {
+      if (!JOBS[j.kind].ongoing && (j.days || j.progress || j.checked)) continue;
+      prepare(s, p, j);
+      if (!JOBS[j.kind].ongoing) {
+        j.x = p.x;
+        j.y = p.y;
+      }
+    }
+  for (const f of ['player', 'rival'] as const) allocate(s, f);
+}
+
 // ---------------------------------------------------------------- answering cards
 
 export function answer(s: GameState, cardId: number, optionId: string): Card | null {
@@ -3193,7 +3250,7 @@ export function endMonth(s: GameState): void {
       if (h.xp === PROMOTE_XP && h.family === 'player')
         s.run!.news.push({
           headline: `WHO IS ${h.name.toUpperCase()}?`,
-          body: `Shopkeepers on the west side say a new face has been "very persuasive" this year. ${hoodFirst(h)} declined to comment, persuasively.`,
+          body: `Shopkeepers on the west side say a new face has been "very persuasive" lately. ${hoodFirst(h)} declined to comment, persuasively.`,
           weight: 2,
         });
     }
@@ -3214,15 +3271,7 @@ export function endMonth(s: GameState): void {
   wire(s);
   s.notices = desk(s, run.notices);
   s.briefing = brief(s, run.notices);
-  s.news = [...run.news].sort((a, b) => b.weight - a.weight).slice(0, 6);
-  if (!s.news.length)
-    s.news = [
-      {
-        headline: 'QUIET MONTH IN THE WARD',
-        body: 'Police report "nothing of note." Several shopkeepers report the same, a little too quickly.',
-        weight: 1,
-      },
-    ];
+  edition(s);
   s.run = null;
   checkOver(s);
   s.month++;
@@ -3604,7 +3653,7 @@ function checkOver(s: GameState): void {
       text: `By ${when} the debts were bigger than the family. ${bossOf(s, 'player').name} was last seen leaving town owing money to everyone.`,
     };
   } else if (s.month >= s.lastMonth) {
-    // Year one is about becoming a family: judged on what you built.
+    // The first six months are about becoming a family: judged on what you built.
     const us = score(s, 'player');
     const tally = `${owned(s, 'player').length} buildings, ${rackets(s, 'player').length} rackets and ${protectedShops(s, 'player').length} shops and ${protectedHomes(s, 'player').length} homes paying protection (Calloway: ${owned(s, 'rival').length}, ${rackets(s, 'rival').length}, ${protectedShops(s, 'rival').length} and ${protectedHomes(s, 'rival').length})`;
     s.over =
@@ -3612,24 +3661,24 @@ function checkOver(s: GameState): void {
         ? {
             result: 'win',
             headline: 'RUSSO NAME RISES IN THE WARD',
-            text: `A year ago the Nephew had $300 and two cousins. Now: ${tally}. Calloway has started locking his door at night.`,
+            text: `Six months ago the Nephew had $300 and two cousins. Now: ${tally}. Calloway has started locking his door at night.`,
           }
         : us >= DRAW_SCORE
           ? {
               result: 'draw',
               headline: 'NEPHEW STILL STANDING',
-              text: `A year ago the Nephew had $300 and two cousins. Now: ${tally}. A small outfit, but a real one.`,
+              text: `Six months ago the Nephew had $300 and two cousins. Now: ${tally}. A small outfit, but a real one.`,
             }
           : {
               result: 'loss',
               headline: "CALLOWAY'S WARD, STILL",
-              text: `A year on: ${tally}. The Nephew is a nuisance, not a rival. Aldo will hear about this in Joliet.`,
+              text: `Six months on: ${tally}. The Nephew is a nuisance, not a rival. Aldo will hear about this in Joliet.`,
             };
   }
 }
 
-export const WIN_SCORE = 6000;
-export const DRAW_SCORE = 3800;
+export const WIN_SCORE = 5500;
+export const DRAW_SCORE = 4350;
 
 // ---------------------------------------------------------------- new game
 

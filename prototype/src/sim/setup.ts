@@ -542,7 +542,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     seed,
     rng: h.rng,
     month: 0,
-    lastMonth: 11,
+    lastMonth: 5,
     width: WIDTH,
     height: HEIGHT,
     buildings,
