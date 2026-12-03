@@ -1,7 +1,7 @@
 import { chance, int, pick, shuffle } from './rng';
 import type { RngHolder } from './rng';
 import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Posture, Racket, Trait } from './types';
-import { BRANCHES, LIKED_MOOD, STREET_NAMES, dist } from './util';
+import { BRANCHES, LIKED_MOOD, STREET_NAMES, allBlocks, dist, moodOf } from './util';
 
 export const WIDTH = 12;
 export const HEIGHT = 8;
@@ -32,6 +32,26 @@ const FRONTS: { front: string; suits: Racket }[] = [
 ];
 
 const HOMES = ['Tenement', 'Rowhouses', 'Boarding House', 'Walk-up', 'Tenement'];
+
+/** Nobody feels anything about anybody yet. */
+const calm = () => ({ player: { fear: 0, goodwill: 0 }, rival: { fear: 0, goodwill: 0 } });
+
+/** Surnames for the police, and names for the Evening Ledger's crime reporter: a new set each run. */
+export const OFFICIAL_NAMES = [
+  'Kearney',
+  'Dunne',
+  'Hollis',
+  'Sullivan',
+  'Brady',
+  'Moran',
+  'Keogh',
+  'Garrity',
+  'Feeney',
+  'Halloran',
+  'Quill',
+  'Mulcahy',
+];
+export const REPORTERS = ['Walt Emery', 'Harriet Vance', 'Leo Marsh', 'Nell Corrigan', 'Arthur Penn', 'Dot Whitlock'];
 
 const SURNAMES = [
   'Novak',
@@ -366,7 +386,7 @@ export function makePerson(
 export function freshMarket(s: GameState): void {
   const good = s.families.player.specialists.includes('recruiter');
   // Blocks that like us send their sons: one liked block, one more hood; two, better ones.
-  const liked = Object.values(s.mood).filter((m) => (m.player?.goodwill ?? 0) >= LIKED_MOOD).length;
+  const liked = allBlocks(s).filter((id) => moodOf(s, 'player', id).goodwill >= LIKED_MOOD).length;
   const n = (good ? 4 : 3) + (liked >= 1 ? 1 : 0);
   const bonus = (good ? 1 : 0) + (liked >= 2 ? 1 : 0);
   s.market = [];
@@ -408,6 +428,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     uncollected: 0,
     took: 0,
     refused: false,
+    feel: calm(),
   }));
 
   // The boss starts in a rented room in the west; Calloway owns the east.
@@ -444,6 +465,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       uncollected: 0,
       took: 0,
       refused: false,
+      feel: calm(),
     });
   });
 
@@ -593,8 +615,15 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     lessons: { on: true, index: 0 },
     blockHeat: {},
     blockHeatLog: [],
-    mood: {},
     notices: [],
+    truce: null,
+    memory: {},
+    figures: [
+      { role: 'patrolman', name: `Patrolman ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'beatcop', name: `Officer ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'captain', name: `Captain ${pick(h, OFFICIAL_NAMES)}`, status: 'active', recover: 0 },
+      { role: 'reporter', name: pick(h, REPORTERS), status: 'active', recover: 0 },
+    ],
     briefing: null,
     history: [],
     moodLog: [],

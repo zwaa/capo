@@ -3,6 +3,7 @@ import { autoplay } from '../scripts/autoplay';
 import { planFamily } from '../src/sim/ai';
 import {
   addHeat,
+  answer,
   addJob,
   addMood,
   desk,
@@ -49,6 +50,8 @@ import {
   gunHands,
   totalHoods,
   lieutenants,
+  people,
+  visible,
   onTurf,
   targets,
   turfAt,
@@ -595,6 +598,217 @@ describe('the briefing', () => {
     expect(second.advice.some((a) => a.text.includes('two months running'))).toBe(true);
     // Options, never orders: every line he gives is his view, and the facts stay facts.
     expect(second.facts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('cards', () => {
+  it('a tip-off offers to guard the place, warn the owner, change plans or let him come', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.families.rival.notice = true;
+    const ours = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    ours.protectedBy = 'player';
+    const dutch = s.people.find((x) => x.family === 'rival' && x.role === 'lt')!;
+    const j = blankJob('jtip', 'signup', ours.id);
+    dutch.jobs.unshift(j);
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind: 'tip', ref: j.id }];
+    let c = null;
+    for (let n = 0; n < 5 && !c; n++) {
+      stepDay(s);
+      c = s.run!.queue.find((x) => x.kind === 'tipoff') ?? null;
+      if (!c) s.run!.queue = [];
+    }
+    expect(c).not.toBeNull();
+    expect(c!.options.map((o) => o.id)).toEqual(['guard', 'warn', 'replan', 'carry']);
+    answer(s, c!.id, 'warn');
+    expect(s.run!.warned).toContain(ours.id);
+  });
+  const raise = (s: GameState, kind: 'cop' | 'grudge') => {
+    startMonth(s);
+    s.run!.scheduled = [{ day: 1, kind, ref: null }];
+    s.run!.queue = [];
+    stepDay(s);
+    return s.run!.queue.find((x) => x.kind === kind) ?? null;
+  };
+  it('the patrolman remembers the envelope and asks for more; Ferro has a line only if we hired him', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    s.families.player.cash = 2000;
+    s.memory['patrolman.paid'] = 2;
+    const c = raise(s, 'cop')!;
+    expect(c.title).toBe(
+      `${s.figures
+        .find((x) => x.role === 'patrolman')!
+        .name.split(' ')
+        .at(-1)} is back`,
+    );
+    expect(c.options[0].label).toBe('Slip him $300');
+    expect(c.advice).toBeUndefined();
+    const hired = createGame(14);
+    hired.lessons.on = false;
+    hired.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!.protectedBy = 'player';
+    hired.families.player.specialists.push('consigliere');
+    expect(raise(hired, 'cop')!.advice).toBeTruthy();
+  });
+  it('a roughed-up shopkeeper remembers, and a hood we bailed out takes the fall', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    const b = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    b.protectedBy = 'player';
+    s.memory[`grudge:${b.id}`] = 0;
+    s.month = 3;
+    const g = raise(s, 'grudge')!;
+    expect(g.options.map((o) => o.id)).toEqual(['smooth', 'again', 'ignore']);
+    answer(s, g.id, 'ignore');
+    expect(s.memory[`grudge:${b.id}`]).toBeUndefined();
+    // The fall guy.
+    const boss = bossOf(s, 'player');
+    const h = s.hoods.find((x) => x.family === 'player')!;
+    h.owes = true;
+    boss.status = 'jailed';
+    s.run!.queue.push({
+      id: 99,
+      kind: 'arrest',
+      day: 1,
+      title: 'x',
+      text: 'x',
+      options: [{ id: 'fall', label: 'x', hint: 'x' }],
+      ctx: { p: boss.id, h: h.id },
+      focus: null,
+    });
+    answer(s, 99, 'fall');
+    expect(boss.status).toBe('active');
+    expect(h.status).toBe('jailed');
+    expect(h.owes).toBe(false);
+  });
+  it("a truce keeps both sides off each other's doors on that block", () => {
+    const s = createGame(14);
+    s.families.rival.notice = true;
+    s.families.rival.provoked = 2;
+    const theirs = s.buildings.find((x) => x.protectedBy === 'rival' && !x.owner)!;
+    const mine = s.buildings.find((x) => blockId(x) === blockId(theirs) && !x.owner && !x.protectedBy);
+    if (mine) mine.protectedBy = 'player';
+    s.truce = { block: blockId(theirs), until: s.month + 3 };
+    planFamily(s, 'rival');
+    planFamily(s, 'player');
+    const onTruce = s.people.flatMap((x) => x.jobs).filter((x) => x.kind === 'signup' && [theirs.id, mine?.id].includes(x.target ?? ''));
+    expect(onTruce).toEqual([]);
+  });
+});
+
+describe('anyone can be a target', () => {
+  const playMonth = (s: GameState) => {
+    startMonth(s);
+    let n = 0;
+    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    endMonth(s);
+  };
+  it('lists the officials and press, the shop owners, our own people and the rival people in sight', () => {
+    const s = createGame(14);
+    const all = people(s, 'player');
+    const kinds = new Set(all.map((x) => x.who));
+    expect([...kinds]).toEqual(expect.arrayContaining(['figure', 'owner', 'ownHood']));
+    expect(all.filter((x) => x.who === 'figure').map((x) => x.id)).toEqual(['fig:patrolman', 'fig:beatcop', 'fig:captain', 'fig:reporter']);
+    // Fog of war: rival people out of sight aren't on our list.
+    expect(
+      all.filter((x) => x.who === 'rival').every((x) => visible(s, s.people.find((y) => y.id === x.id)!) || s.memory[`trouble:${x.id}`]),
+    ).toBe(true);
+    // ...except someone who has moved against us: we know who they are.
+    const dutch = s.people.find((x) => x.family === 'rival' && x.role === 'lt' && !visible(s, x));
+    if (dutch) {
+      s.memory[`trouble:${dutch.id}`] = 1;
+      expect(people(s, 'player').some((x) => x.id === dutch.id)).toBe(true);
+    }
+    // Every level can be ordered against anyone on the list, by whoever runs Enforcement.
+    expect(ordersFor(s, 'fig:captain').map((o) => o.kind)).toEqual(['warn', 'rough', 'hit']);
+  });
+  it('beating the patrolman lays him up, closes police ranks on our blocks, and he remembers', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const mine = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
+    mine.protectedBy = 'player';
+    addJob(s, boss.id, 'rough', 'fig:patrolman');
+    playMonth(s);
+    expect(s.memory['hurt:fig:patrolman']).toBeGreaterThanOrEqual(1);
+    const cop = s.figures.find((x) => x.role === 'patrolman')!;
+    if (s.memory['hurt:fig:patrolman'] === 2) {
+      expect(cop.status).toBe('wounded');
+      expect(s.memory['patrolman.beaten']).toBe(1);
+      expect(s.blockHeatLog.length + Object.keys(s.blockHeat).length).toBeGreaterThan(0);
+    }
+  });
+  it('turning on one of our own shakes the other lieutenants; a dead official is replaced by someone new', () => {
+    const s = createGame(14);
+    s.lessons.on = false;
+    s.families.player.cars = 1;
+    s.families.player.cash = 2000;
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    for (const h of s.hoods.filter((x) => x.family === 'player')) h.xp = PROMOTE_XP;
+    const [a, b] = s.hoods.filter((x) => x.family === 'player');
+    s.families.player.actions = 5;
+    bossAction(s, { kind: 'promote', hood: a.id });
+    bossAction(s, { kind: 'promote', hood: b.id });
+    const [lt1, lt2] = lieutenants(s, 'player');
+    for (let i = 0; i < 3; i++) hireHood(s, 'player', s.market[0]?.id ?? '');
+    const before = lt2.loyalty;
+    s.run = null;
+    addJob(s, boss.id, 'warn', lt1.id);
+    playMonth(s);
+    expect(s.memory[`hurt:${lt1.id}`]).toBe(1);
+    expect(lt2.loyalty).toBeLessThan(before + 1);
+    // Killing the captain: a new one next month, and the old memories go with the old man.
+    const old = s.figures.find((x) => x.role === 'captain')!.name;
+    s.memory['captain.hostile'] = 99;
+    s.figures.find((x) => x.role === 'captain')!.status = 'dead';
+    playMonth(s);
+    const now = s.figures.find((x) => x.role === 'captain')!;
+    expect(now.status).toBe('active');
+    expect(now.name).not.toBe(old);
+    expect(s.memory['captain.hostile']).toBeUndefined();
+  });
+});
+
+describe('feelings live in people', () => {
+  it('one person feels it most, their neighbours a little, and the block is the average', () => {
+    const s = createGame(14);
+    const [a, b] = s.buildings.filter((x) => blockId(x) === blockId(s.buildings[0]));
+    addMood(s, 'player', a, 'goodwill', 20, 'test');
+    expect(a.feel.player.goodwill).toBe(20);
+    expect(b.feel.player.goodwill).toBe(10);
+    const doors = s.buildings.filter((x) => blockId(x) === blockId(a));
+    const avg = Math.round(doors.reduce((n, x) => n + x.feel.player.goodwill, 0) / doors.length);
+    expect(moodOf(s, 'player', blockId(a)).goodwill).toBe(avg);
+  });
+  it('what makes the papers reaches the whole ward, and the block where it happened most', () => {
+    const s = createGame(14);
+    const here = s.buildings[0];
+    const far = s.buildings.find((x) => blockId(x) !== blockId(here))!;
+    addMood(s, 'player', here, 'fear', 10, 'test', 'ward');
+    expect(here.feel.player.fear).toBe(10);
+    expect(far.feel.player.fear).toBe(3);
+  });
+  it('one man can hold out on a block that fears us', () => {
+    const s = createGame(14);
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const [a, b] = s.buildings.filter(
+      (x) =>
+        x.kind === 'shop' &&
+        !x.owner &&
+        !x.protectedBy &&
+        blockId(x) === blockId(s.buildings.find((y) => y.kind === 'shop' && !y.owner && !y.protectedBy)!),
+    );
+    if (!b) return;
+    addMood(s, 'player', blockId(a), 'fear', 60, 'test');
+    a.feel.player.fear = 0;
+    const ja = addJob(s, boss.id, 'signup', a.id)!;
+    const jb = addJob(s, boss.id, 'signup', b.id)!;
+    expect(signupOdds(s, 'player', jb, b)).toBeGreaterThan(signupOdds(s, 'player', ja, a));
   });
 });
 

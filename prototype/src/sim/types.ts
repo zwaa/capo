@@ -26,7 +26,9 @@ export type JobKind =
   | 'beat'
   | 'charity'
   | 'intimidate'
-  | 'badmouth';
+  | 'badmouth'
+  | 'warn'
+  | 'rough';
 
 /** What a person's idle hoods do when nothing on the list needs them. */
 export type IdleOrder = 'rest' | 'patrol' | 'canvass';
@@ -84,6 +86,8 @@ export interface Building {
   took: number;
   /** Turned away a block sign-up this month (quietly): the crew moves on until next month. */
   refused: boolean;
+  /** How the people here (the shopkeeper, or the household) feel about each family. A block's mood is the average of its doors. */
+  feel: Record<FamilyId, Mood>;
 }
 
 export interface Demand {
@@ -149,6 +153,8 @@ export interface Hood {
   recover: number;
   /** Short line about where they came from. */
   bio: string;
+  /** Owes the boss (bailed out): will take the fall for someone once. */
+  owes?: boolean;
 }
 
 export interface Line {
@@ -191,7 +197,26 @@ export interface CardOption {
   disabled?: boolean;
 }
 
-export type CardKind = 'hothead' | 'shopkeeper' | 'fight' | 'cop' | 'tail' | 'emergency' | 'betrayal' | 'offer' | 'bail' | 'snitch';
+export type CardKind =
+  | 'hothead'
+  | 'shopkeeper'
+  | 'fight'
+  | 'cop'
+  | 'tail'
+  | 'emergency'
+  | 'betrayal'
+  | 'offer'
+  | 'bail'
+  | 'snitch'
+  | 'tipoff'
+  | 'arrest'
+  | 'badnight'
+  | 'favour'
+  | 'petition'
+  | 'reporter'
+  | 'beatcop'
+  | 'sitdown'
+  | 'grudge';
 
 export interface Card {
   id: number;
@@ -202,11 +227,26 @@ export interface Card {
   options: CardOption[];
   ctx: Record<string, string | number>;
   focus: { x: number; y: number } | null;
+  /** The consigliere's line, if we have one: his read, never the answer. */
+  advice?: string;
 }
 
 export interface ScheduledEvent {
   day: number;
-  kind: 'cop' | 'tail' | 'tip' | 'defect' | 'offer' | 'bail' | 'snitch';
+  kind:
+    | 'cop'
+    | 'tail'
+    | 'tip'
+    | 'defect'
+    | 'offer'
+    | 'bail'
+    | 'snitch'
+    | 'favour'
+    | 'petition'
+    | 'reporter'
+    | 'beatcop'
+    | 'sitdown'
+    | 'grudge';
   ref: string | null;
 }
 
@@ -223,6 +263,8 @@ export interface MonthRun {
   hqRaided: FamilyId[];
   /** Things that happened to us this month that go on the desk at month end. */
   notices: Notice[];
+  /** Places and people we warned after a tip-off: they hold out better this month. */
+  warned: string[];
 }
 
 export interface NewsItem {
@@ -258,6 +300,15 @@ export interface Notice {
   text: string;
   /** Where on the map, if anywhere. */
   at: { x: number; y: number } | null;
+}
+
+/** The officials and the press: named people outside the families, one of each, replaced if they die. */
+export type FigureRole = 'patrolman' | 'beatcop' | 'captain' | 'reporter';
+export interface Figure {
+  role: FigureRole;
+  name: string;
+  status: 'active' | 'wounded' | 'dead';
+  recover: number;
 }
 
 /** A month in numbers, kept for comparisons and trends. */
@@ -312,13 +363,23 @@ export interface GameState {
   candidates: number[];
   lessons: { on: boolean; index: number };
   stats: Stats;
+  /**
+   * What people remember about us, as counters and months: "patrolman.paid" (envelopes taken),
+   * "patrolman.scared", "patrolman.complained", "patrolman.beaten", "patrolman.quiet" (no visits before this
+   * month), "reporter.paid", "reporter.burned", "captain.hostile" (won't take money before this month),
+   * "trouble:<person id>" (moves against us), "hurt:<target id>" (worst we did: 1 warned, 2 roughed up) and
+   * "grudge:<building id>" (the month we roughed its owner up). Cards read these to come back different.
+   */
+  memory: Record<string, number>;
+  /** The patrolman, the beat cop, the captain and the reporter (target ids "fig:<role>"). */
+  figures: Figure[];
+  /** A truce with Calloway over one block, until the start of a month: neither side leans on the other's doors there. */
+  truce: { block: string; until: number } | null;
   /** The boss's desk: what last month left to deal with (rebuilt at each month end). */
   notices: Notice[];
   /** Last month's briefing (null before the first month ends), and the last few months in numbers. */
   briefing: Briefing | null;
   history: MonthSummary[];
-  /** How each block feels about each family (by block id): fear and goodwill, 0-100 each. Missing means 0. */
-  mood: Record<string, Record<FamilyId, Mood>>;
   /** Why fear and goodwill moved since the month began (cleared when the next month starts). */
   moodLog: { block: string; family: FamilyId; dial: 'fear' | 'goodwill'; label: string; amount: number }[];
   /** Heat on each city block, by block id: police on the beat, shared by everyone with business there. */
