@@ -1730,3 +1730,143 @@ h4.sub {
   vertical-align: -1px;
   border: 1px solid var(--paper-dim);
 }
+
+/* The orders screen: tabs, one-line person cards, Begin pinned at the bottom. */
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--night);
+}
+.tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 10px;
+  font: 600 12px var(--head);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dim);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--lamp);
+}
+.badge {
+  font: 700 10px/16px var(--head);
+  font-style: normal;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--blood);
+  color: var(--ink);
+  text-align: center;
+  letter-spacing: 0;
+}
+.badge.soft {
+  background: var(--rule);
+}
+.tab-body {
+  flex: 1 0 auto;
+}
+.side section.begin {
+  position: sticky;
+  bottom: 0;
+  background: var(--night);
+  border-top: 1px solid var(--rule);
+  border-bottom: 0;
+  padding-block: 12px;
+}
+.rows {
+  display: grid;
+  gap: 6px;
+}
+.person {
+  display: grid;
+  gap: 0;
+}
+.lt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px;
+  gap: 4px 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: var(--street);
+  border: 0;
+  border-left: 3px solid var(--lamp);
+  padding: 8px 10px;
+}
+.lt-row:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.person.open .lt-row {
+  border-bottom: 1px solid var(--rule);
+}
+.person.open .lt {
+  border-left-color: var(--lamp);
+}
+.who-name {
+  display: grid;
+  min-width: 0;
+}
+.who-name b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.who-name q {
+  font-style: italic;
+  color: var(--lamp);
+  quotes: '\201C' '\201D';
+}
+.who-name small,
+.row-facts small {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.busy {
+  height: 5px;
+  background: var(--night);
+}
+.busy i {
+  display: block;
+  height: 100%;
+  background: var(--lamp);
+}
+.row-facts {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.chip.idle {
+  border-color: #b9852f;
+  color: #d9a95a;
+}
+.lesson.folded {
+  padding-block: 10px;
+  gap: 4px;
+}
+@media (max-width: 520px) {
+  .lt-row {
+    grid-template-columns: minmax(0, 1fr) 60px;
+  }
+}
+/* On a phone the map already sticks to the top, so the tabs scroll with the page. */
+@media (max-width: 860px) {
+  .tabs {
+    position: static;
+  }
+}

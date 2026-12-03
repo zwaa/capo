@@ -65,7 +65,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'trouble',
     title: 'Calloway notices',
-    body: "Rosa Marchetti, who knows every bar in the ward, wants in. Take her on; with her charm she'd run the speakeasies well once you promote her. And Big Jim Calloway has noticed you. Expect his men leaning on your shops, and fists if yours are about. Hurt his people or take his property and it turns to guns. **Guard** what matters (Enforcement), put a **telephone** where your people work (Fronts), and when the clock stops for bad news, use a **Change of Plans**. His old blocks know him, and doors there are hard to take: the **Mood** map shows how each block feels about you. **Charity** and **Intimidation** (click a block) and a **stance** on your own blocks work that. Each month, what needs your attention lands **On your desk**, above these lessons, and is marked on the map. Some of his men will make it personal: **People who matter** lists them, and anyone there can be **warned**, **roughed up** or **hit**. Who they are sets the price. If he asks for a **sit-down**, a truce over one block is on the table.",
+    body: "Rosa Marchetti, who knows every bar in the ward, wants in. Take her on; with her charm she'd run the speakeasies well once you promote her. And Big Jim Calloway has noticed you. Expect his men leaning on your shops, and fists if yours are about. Hurt his people or take his property and it turns to guns. **Guard** what matters (Enforcement), put a **telephone** where your people work (Fronts), and when the clock stops for bad news, use a **Change of Plans**. His old blocks know him, and doors there are hard to take: the **Mood** map shows how each block feels about you. **Charity** and **Intimidation** (click a block) and a **stance** on your own blocks work that. Each month, what needs your attention lands on the **Desk** tab and is marked on the map. Some of his men will make it personal: the **Streets** tab lists them, and anyone there can be **warned**, **roughed up** or **hit**. Who they are sets the price. If he asks for a **sit-down**, a truce over one block is on the table.",
     goal: 'Survive a fight, or make a Change of Plans',
     done: (s) => s.stats.fights >= 1 || s.stats.changes >= 1,
     start: (s) => notice(s),
@@ -81,7 +81,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'specialists',
     title: 'Hire a specialist',
-    body: "Specialists look after the family's resources: a **recruiter** for hoods, an **armourer** for guns, a **mechanic** for cars, a **lawyer** for when someone's inside, and a **consigliere** to read the month for you and give his view on the big decisions. You can always buy on the open market without one; they make it cheaper or safer. Hire one in **Meetings**.",
+    body: "Specialists look after the family's resources: a **recruiter** for hoods, an **armourer** for guns, a **mechanic** for cars, a **lawyer** for when someone's inside, and a **consigliere** to read the month for you and give his view on the big decisions. You can always buy on the open market without one; they make it cheaper or safer. Hire one in **Meetings**, on the **Business** tab.",
     goal: 'Hire a specialist',
     done: (s) => s.families.player.specialists.length >= 1,
   },

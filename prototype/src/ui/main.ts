@@ -493,8 +493,10 @@ function lessonCard(): string {
   const l = currentLesson(s);
   if (!l)
     return `<section class="lesson"><h3>Lessons</h3><p class="hint">All ${LESSONS.length} lessons done. The rest of the year is yours.</p></section>`;
+  if (lessonFolded)
+    return `<section class="lesson folded"><div class="lesson-head"><h3>Lesson ${s.lessons.index + 1}: ${esc(l.title)}</h3><button class="link" data-act="lesson-fold">Show</button></div><p class="goal">Goal: ${esc(l.goal)}</p></section>`;
   return `<section class="lesson">
-    <div class="lesson-head"><h3>Lesson ${s.lessons.index + 1} of ${LESSONS.length}</h3><button class="link" data-act="lessons-off">Turn lessons off</button></div>
+    <div class="lesson-head"><h3>Lesson ${s.lessons.index + 1} of ${LESSONS.length}</h3><span><button class="link" data-act="lesson-fold">Hide</button> · <button class="link" data-act="lessons-off">Turn lessons off</button></span></div>
     <h2>${esc(l.title)}</h2>
     <p>${md(l.body)}</p>
     <p class="goal">Goal: ${esc(l.goal)}</p>
@@ -563,11 +565,10 @@ function branchEditor(p: Person): string {
   </div>`;
 }
 
-function supplies(): string {
+/** The hiring hall: hoods looking for work this month. */
+function hiringHall(): string {
   const fam = s.families.player;
   const hoods = totalHoods(s, 'player');
-  const row = (what: Purchase, name: string, have: string) =>
-    `<div class="supply"><span><b>${esc(name)}</b><small>${esc(have)}</small></span><button class="small" data-buy="${what}" ${fam.cash < priceOf(s, what) ? 'disabled title="Not enough cash"' : ''}>Buy (${money(priceOf(s, what))})</button></div>`;
   const hall = s.market
     .map((h) => {
       const cost = hoodCost(s, h);
@@ -582,8 +583,16 @@ function supplies(): string {
     <h3>Looking for work</h3>
     <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. They join your own crew; move them to a lieutenant's from their row. ${hoods} on the books, ${money(WAGE)} a month each.</p>
     ${hall || '<p class="hint">Nobody this month.</p>'}
-  </section>
-  <section>
+  </section>`;
+}
+
+/** Guns, cars and liquor: what the family has, and buying more. */
+function goods(): string {
+  const fam = s.families.player;
+  const hoods = totalHoods(s, 'player');
+  const row = (what: Purchase, name: string, have: string) =>
+    `<div class="supply"><span><b>${esc(name)}</b><small>${esc(have)}</small></span><button class="small" data-buy="${what}" ${fam.cash < priceOf(s, what) ? 'disabled title="Not enough cash"' : ''}>Buy (${money(priceOf(s, what))})</button></div>`;
+  return `<section>
     <h3>Supplies</h3>
     ${row('gun', 'Pistols', `${fam.guns} for ${armedOf(hoods)}${fam.guns < gunHands(s, 'player') ? ': some go in bare-handed' : ': everyone is armed'}.`)}
     ${row('car', 'Cars', `${fam.cars} in the garage. Hits, takeovers and supply runs need one each.`)}
@@ -617,25 +626,132 @@ function meetings(): string {
   </section>`;
 }
 
+// ---------------------------------------------------------------- the orders screen: tabs
+
+type Tab = 'desk' | 'family' | 'streets' | 'business' | 'rivals';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'desk', label: 'Desk' },
+  { id: 'family', label: 'Family' },
+  { id: 'streets', label: 'Streets' },
+  { id: 'business', label: 'Business' },
+  { id: 'rivals', label: 'Rivals' },
+];
+const TAB_KEY = 'capo-tab';
+/** The open tab, remembered on this browser (a convenience: fine if storage is off). */
+let tab: Tab = (() => {
+  try {
+    const v = localStorage.getItem(TAB_KEY);
+    return TABS.some((x) => x.id === v) ? (v as Tab) : 'family';
+  } catch {
+    return 'family';
+  }
+})();
+function setTab(v: Tab): void {
+  tab = v;
+  try {
+    localStorage.setItem(TAB_KEY, v);
+  } catch {
+    // Storage blocked: the tab just won't be remembered.
+  }
+  render();
+}
+/** People whose cards are open (the rest show one line). */
+const openCards = new Set<string>();
+/** Whether the lesson card is folded away. */
+let lessonFolded = false;
+
+/** What needs attention on a tab, as a small count (0: nothing). */
+function tabBadge(id: Tab): number {
+  if (id === 'desk') return onDesk().length;
+  if (id === 'family') {
+    const ours = members(s, 'player');
+    const stalled = ours.flatMap((p) => p.jobs).filter((j) => !j.done && j.stalled).length;
+    return stalled + ours.filter((p) => p.demand).length + s.candidates.length;
+  }
+  if (id === 'streets') return people(s, 'player').filter((x) => standing(x).score > 0).length;
+  if (id === 'business') return s.families.player.actions;
+  return 0;
+}
+
 function renderOrders(): string {
-  const people = members(s, 'player');
-  const rivals = members(s, 'rival');
+  const tabs = TABS.map((x) => {
+    const n = tabBadge(x.id);
+    return `<button role="tab" data-tab="${x.id}" aria-selected="${tab === x.id}">${esc(x.label)}${n ? `<i class="badge ${x.id === 'business' ? 'soft' : ''}">${n}</i>` : ''}</button>`;
+  }).join('');
   return `
-    ${deskPanel()}
     ${lessonCard()}
-    ${peoplePanel()}
-    <section><h2>Orders for ${esc(monthName(s.month))}</h2>
-      <p class="hint">Each person works down their own list. Hands go to the jobs at the top first, and jobs that get nobody stall. Ongoing jobs carry over each month; one-off jobs drop off when they're done.</p></section>
-    ${candidates()}
-    <section><h3>Your people</h3>${people.map(personCard).join('')}</section>
-    ${supplies()}
-    ${meetings()}
-    <section>
+    <nav class="tabs" role="tablist" aria-label="Orders">${tabs}</nav>
+    <div class="tab-body" role="tabpanel">${tabBody()}</div>
+    <section class="begin"><button class="primary" data-act="begin">Begin the month</button></section>`;
+}
+
+function tabBody(): string {
+  switch (tab) {
+    case 'desk':
+      return (
+        deskPanel() || '<section><h3>On your desk</h3><p class="hint">Nothing yet. The desk fills at the end of each month.</p></section>'
+      );
+    case 'family': {
+      const ours = members(s, 'player');
+      return `${candidates()}
+        <section><div class="tab-head"><h2>Orders for ${esc(monthName(s.month))}</h2></div>
+          <p class="hint">Each person works down their own list, top first. Click someone to see and change their jobs.</p>
+          <div class="rows">${ours.map((p) => personRow(p, ours.length === 1)).join('')}</div></section>
+        ${hiringHall()}`;
+    }
+    case 'streets':
+      return peoplePanel();
+    case 'business':
+      return `${meetings()}${goods()}`;
+    case 'rivals': {
+      const rivals = members(s, 'rival');
+      return `<section>
       <h3>${esc(s.families.rival.name)}</h3>
       <p class="hint">Run by Jim Calloway. ${owned(s, 'rival').length} buildings, ${protectedBy(s, 'rival').length} shops paying. ${s.families.rival.notice ? 'He knows who you are.' : "He hasn't noticed you yet."} You only see his people near your shops and crews.</p>
       ${rivals.map((p) => `<div class="stats"><span style="color:var(--steel)">${esc(label(p))}</span><span>${p.status === 'active' ? (visible(s, p) ? 'in sight' : 'whereabouts unknown') : statusOf(p).toLowerCase()}</span></div>`).join('')}
-    </section>
-    <section><button class="primary" data-act="begin">Begin the month</button></section>`;
+    </section>`;
+    }
+  }
+}
+
+/** Short names for branches on a one-line card. */
+const BRANCH_SHORT: Record<Branch, string> = {
+  protection: 'Prot',
+  enforcement: 'Enf',
+  acquisitions: 'Acq',
+  fronts: 'Fronts',
+  speakeasies: 'Bars',
+  gambling: 'Gamb',
+  bootlegging: 'Boot',
+  police: 'Police',
+};
+
+/** One line per person: who they are, what they run, how busy, and anything wrong. Click to open. */
+function personRow(p: Person, alwaysOpen: boolean): string {
+  const open = alwaysOpen || openCards.has(p.id);
+  const plan = p.status === 'active' ? forecast(s, p) : null;
+  const hands = plan?.freeFrom.length ?? 0;
+  const idle = plan ? plan.freeFrom.filter((d) => d < DAYS - 2).length : 0;
+  const busy = plan && hands ? Math.round((plan.freeFrom.reduce((n, d) => n + Math.min(DAYS, d), 0) / (hands * DAYS)) * 100) : 0;
+  const jobs = p.jobs.filter((j) => !j.done);
+  const stalled = jobs.filter((j) => j.stalled).length;
+  const st = statusOf(p);
+  const chips = [
+    st ? `<span class="chip warn">${esc(st)}</span>` : '',
+    stalled ? `<span class="chip warn">${stalled} stalled</span>` : '',
+    p.demand ? '<span class="chip warn">Wants something</span>' : '',
+    idle && !st
+      ? `<span class="chip ${p.idle === 'rest' ? 'idle' : ''}">${idle} idle${p.idle === 'rest' ? '' : `: ${esc(IDLE_ORDERS[p.idle].label.toLowerCase())}`}</span>`
+      : '',
+  ].join('');
+  const mine = branchesOf(s, p);
+  const runs = mine.length === BRANCHES.length ? 'Runs every branch' : mine.map((b) => BRANCH_SHORT[b]).join(' · ');
+  const row = `<button class="lt-row" data-open="${p.id}" aria-expanded="${open}" ${alwaysOpen ? 'disabled' : ''}>
+      <span class="who-name"><b>${esc(first(p))}${p.nickname ? ` <q>${esc(p.nickname)}</q>` : ''}</b><small>${esc(runs || 'No branches')}</small></span>
+      <span class="busy" title="About ${busy}% of the month's hands are spoken for"><i style="width:${busy}%"></i></span>
+      <span class="row-facts"><small>${jobs.length} job${jobs.length === 1 ? '' : 's'}</small>${chips}</span>
+    </button>`;
+  return `<div class="person ${open ? 'open' : ''}">${row}${open ? personCard(p) : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- watch panel
@@ -955,6 +1071,16 @@ document.addEventListener('click', (e) => {
   if (d.noteShow) return showNotice(Number(d.noteShow));
   if (d.noteHide) {
     dismissed.add(`${s.month}:${d.noteHide}`);
+    return render();
+  }
+  if (d.tab) return setTab(d.tab as Tab);
+  if (d.open) {
+    if (openCards.has(d.open)) openCards.delete(d.open);
+    else openCards.add(d.open);
+    return render();
+  }
+  if (d.act === 'lesson-fold') {
+    lessonFolded = !lessonFolded;
     return render();
   }
   if (d.act === 'people-all') {
