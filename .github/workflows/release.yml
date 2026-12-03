@@ -1,0 +1,76 @@
+# Tags releases, because Claude Code cloud sessions can't push tags or create releases themselves.
+#
+# - On every push to main (a release or hotfix pull request merging): reads the version from
+#   prototype/package.json and, if vX.Y.Z doesn't exist yet, creates the tag and a GitHub release on that
+#   commit. Then deletes release/* and hotfix/* branches that are already in main.
+# - Run by hand (Actions > Release > Run workflow) with a version and a commit: tags an older release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to tag, without the v (e.g. 0.2.0)
+        required: true
+      sha:
+        description: The commit on main to tag
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.sha }}
+
+      - name: Work out the version and commit
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            version="$INPUT_VERSION"
+          else
+            version="$(node -p "require('./prototype/package.json').version")"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Not a version: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and release, unless it's done already
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "v$VERSION is already tagged."
+            exit 0
+          fi
+          gh release create "v$VERSION" --target "$SHA" --title "Capo prototype $VERSION" --generate-notes
+          echo "Tagged and released v$VERSION at $SHA."
+
+      - name: Delete merged release and hotfix branches
+        if: github.event_name == 'push'
+        run: |
+          git fetch --prune origin
+          for b in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin/release/ refs/remotes/origin/hotfix/); do
+            if git merge-base --is-ancestor "origin/$b" HEAD; then
+              git push origin --delete "$b"
+              echo "Deleted $b."
+            fi
+          done
