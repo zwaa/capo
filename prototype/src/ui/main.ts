@@ -54,6 +54,7 @@ import {
   WEEK,
   WEEKS,
   weekName,
+  weekDate,
   weekNo,
   atOrders,
   IDLE_ORDERS,
@@ -595,7 +596,7 @@ function hiringHall(): string {
     .join('');
   return `<section>
     <h3>Looking for work</h3>
-    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a month each.</p>
+    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a week each.</p>
     ${hall || '<p class="hint">Nobody this month.</p>'}
   </section>`;
 }
@@ -610,7 +611,7 @@ function goods(): string {
     <h3>Supplies</h3>
     ${row('gun', 'Pistols', `${fam.guns} for ${armedOf(hoods)}${fam.guns < gunHands(s, 'player') ? ': some go in bare-handed' : ': everyone is armed'}.`)}
     ${row('car', 'Cars', `${fam.cars} in the garage. Hits, takeovers and supply runs need one each.`)}
-    <div class="supply"><span><b>Liquor</b><small>${fam.liquor} cases. Bars pour 15 a month each; stills make 25.</small></span></div>
+    <div class="supply"><span><b>Liquor</b><small>${fam.liquor} cases. Bars pour 4 a week each; stills make 6.</small></span></div>
   </section>`;
 }
 
@@ -626,7 +627,7 @@ function meetings(): string {
   const spec = (k: SpecialistKind) => {
     const info = SPECIALISTS[k];
     const hired = fam.specialists.includes(k);
-    return `<div class="meeting"><span><b>${esc(info.title)}</b>${hired ? ` · ${esc(info.name)}` : ''}<small>${esc(info.hint)}. ${money(info.retainer)} a month.</small></span>
+    return `<div class="meeting"><span><b>${esc(info.title)}</b>${hired ? ` · ${esc(info.name)}` : ''}<small>${esc(info.hint)}. ${money(info.retainer)} a week.</small></span>
       ${hired ? '<span class="chip ok">Hired</span>' : actButton({ kind: 'specialist', which: k }, 'Hire')}</div>`;
   };
   const ready = s.hoods.filter((h) => h.family === 'player' && h.xp >= PROMOTE_XP).length;
@@ -1367,7 +1368,7 @@ function blockSummary(id: string): string {
     Boolean,
   );
   const free = bs.filter((b) => !holder(b)).reduce((t, b) => t + b.protection, 0);
-  return `${homes} homes, ${bs.length - homes} shops<br>${parts.join(' · ')}${free ? `<br>Up for grabs: ${money(free)} a month` : ''}${
+  return `${homes} homes, ${bs.length - homes} shops<br>${parts.join(' · ')}${free ? `<br>Up for grabs: ${money(free)} a week` : ''}${
     map.mode === 'income' ? blockBooks(bs) : map.mode === 'heat' ? blockHeatWhy(id) : map.mode === 'mood' ? blockMoodWhy(id) : ''
   }${stanceControl(id)}`;
 }
@@ -1683,24 +1684,43 @@ function deskPanel(): string {
 /** The Ledger tab: last month's books, the month in numbers, and the last few months side by side. */
 function ledgerPanel(): string {
   const p = s.families.player;
-  const lines = p.ledger;
+  // The ledger holds the month so far (or, before a month starts, all of last month); weekEnds marks each week's last line.
+  const month = s.run ? s.month : Math.max(0, s.month - 1);
+  const weeks = p.weekEnds.map((end, i) => ({ k: i + 1, lines: p.ledger.slice(p.weekEnds[i - 1] ?? 0, end) }));
+  const last = weeks.at(-1);
+  const lines = last?.lines ?? [];
   const ins = lines.filter((l) => l.amount > 0);
   const outs = lines.filter((l) => l.amount < 0);
   const notes = lines.filter((l) => !l.amount);
   const sum = (xs: { amount: number }[]) => xs.reduce((n, x) => n + x.amount, 0);
   const row = (l: { label: string; amount: number }) =>
     `<tr><td>${esc(l.label)}</td><td class="num">${l.amount > 0 ? money(l.amount) : ''}</td><td class="num">${l.amount < 0 ? money(-l.amount) : ''}</td></tr>`;
-  const book = lines.length
+  const monthNet = sum(p.ledger.slice(0, p.weekEnds.at(-1) ?? 0));
+  const book = last
     ? `<table class="book">
-        <thead><tr><th>${esc(s.run ? `${monthName(s.month)} so far` : monthName(Math.max(0, s.month - 1)))}</th><th class="num">In</th><th class="num">Out</th></tr></thead>
+        <thead><tr><th>${esc(weekDate(month, last.k))}</th><th class="num">In</th><th class="num">Out</th></tr></thead>
         <tbody>${ins.map(row).join('')}${outs.map(row).join('')}</tbody>
         <tfoot>
           <tr><td>Totals</td><td class="num">${money(sum(ins))}</td><td class="num">${money(-sum(outs))}</td></tr>
-          <tr class="net"><td>Net for the month</td><td class="num" colspan="2">${money(sum(lines))}</td></tr>
+          <tr class="net"><td>Net for the week</td><td class="num" colspan="2">${money(sum(lines))}</td></tr>
+          <tr><td>${last.k === WEEKS ? `Net for ${esc(monthName(month))}` : `${esc(monthName(month))} so far`}</td><td class="num" colspan="2">${money(monthNet)}</td></tr>
           <tr><td>Cash in hand</td><td class="num" colspan="2">${money(p.cash)}</td></tr>
         </tfoot>
       </table>${notes.length ? `<div class="book-notes">${notes.map((l) => `<p>${esc(l.label)}</p>`).join('')}</div>` : ''}`
-    : `<p class="hint">${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}. The books start at the end of the first month.</p>`;
+    : `<p class="hint">${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}. The books start at the end of the first week.</p>`;
+  const weekly =
+    weeks.length > 1
+      ? `<table class="book">
+        <thead><tr><th>${esc(monthName(month))}</th><th class="num">In</th><th class="num">Out</th><th class="num">Net</th></tr></thead>
+        <tbody>${weeks
+          .map((w) => {
+            const i = sum(w.lines.filter((l) => l.amount > 0));
+            const o = sum(w.lines.filter((l) => l.amount < 0));
+            return `<tr><td>${esc(weekDate(month, w.k))}</td><td class="num">${money(i)}</td><td class="num">${money(-o)}</td><td class="num">${money(i + o)}</td></tr>`;
+          })
+          .join('')}</tbody>
+      </table>`
+      : '';
   const facts = s.briefing ? `<div class="book-notes">${s.briefing.facts.map((f) => `<p>${esc(f)}</p>`).join('')}</div>` : '';
   const months = s.history;
   const trend = months.length
@@ -1720,6 +1740,7 @@ function ledgerPanel(): string {
         .join('')}</tbody></table>`
     : '';
   return `<section class="ledger-book"><h3>The ledger</h3>${book}</section>
+    ${weekly ? `<section class="ledger-book"><h3>Week by week</h3>${weekly}</section>` : ''}
     ${facts ? `<section class="ledger-book"><h3>The month in numbers</h3>${facts}</section>` : ''}
     ${trend ? `<section class="ledger-book"><h3>Month by month</h3>${trend}</section>` : ''}
     ${heat ? `<section class="ledger-book"><h3>Heat</h3>${heat}</section>` : ''}`;
@@ -1739,7 +1760,7 @@ function describe(b: Building | null, p: Person | null): string {
   }
   if (b && isHome(b)) {
     const pays = b.protectedBy === 'player' ? 'Pays us protection' : b.protectedBy === 'rival' ? 'Pays Calloway protection' : 'Pays nobody';
-    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}<br>${pays}<br>Protection: ${money(b.protection)} a month<br>${heatLine(b)}`;
+    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}<br>${pays}<br>Protection: ${money(b.protection)} a week<br>${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'
@@ -1758,7 +1779,7 @@ function describe(b: Building | null, p: Person | null): string {
               : 'Independent';
     html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(streetOf(b))}<br>${who}<br>
       ${b.racket ? `Back room: ${b.racket}${b.raided ? ' (shut by a raid)' : ''}` : `Could hold a ${b.suits}`}<br>
-      ${b.owner ? '' : `Protection: ${money(b.protection)} a month<br>`}${!b.owner && b.protectedBy !== 'rival' ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
+      ${b.owner ? '' : `Protection: ${money(b.protection)} a week<br>`}${!b.owner && b.protectedBy !== 'rival' ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'

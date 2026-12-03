@@ -48,6 +48,10 @@ export const weekNo = (s: GameState): number => s.month * WEEKS + weekOf(s) + 1;
 export function weekName(s: GameState): string {
   return `the week of ${MONTHS[s.month % 12]} ${weekOf(s) * WEEK + 1}, ${1927 + Math.floor(s.month / 12)}`;
 }
+/** "Week of March 8": the k-th week (1-based) of a month. */
+export function weekDate(month: number, k: number): string {
+  return `Week of ${MONTHS[month % 12]} ${(k - 1) * WEEK + 1}`;
+}
 /** Orders can change: before a month starts, or at a week's end. */
 export const atOrders = (s: GameState): boolean => !s.run || s.run.paused;
 
@@ -83,7 +87,7 @@ export const isHome = (b: Building) => b.kind === 'home';
 /** Protected shops (not homes). */
 export const protectedShops = (s: GameState, f: FamilyId) => protectedBy(s, f).filter((b) => !isHome(b));
 export const protectedHomes = (s: GameState, f: FamilyId) => protectedBy(s, f).filter(isHome);
-/** A collector gets round five shops a month, or ten homes (they pay less and sit close together). */
+/** A collector gets round five shops a week, or ten homes (they pay less and sit close together). */
 export const HOME_STOP = 0.5;
 export const stopsOf = (bs: Building[]) => bs.reduce((n, b) => n + (isHome(b) ? HOME_STOP : 1), 0);
 
@@ -214,7 +218,7 @@ export const LOYAL_MOOD = 40;
 /** Months a door goes uncollected before it may stop paying: two, plus one each if the block fears or likes its holder. */
 export function patience(s: GameState, f: FamilyId, b: Building): number {
   const m = moodOf(s, f, b);
-  return 2 + (m.fear >= LOYAL_MOOD ? 1 : 0) + (m.goodwill >= LOYAL_MOOD ? 1 : 0);
+  return (2 + (m.fear >= LOYAL_MOOD ? 1 : 0) + (m.goodwill >= LOYAL_MOOD ? 1 : 0)) * WEEKS;
 }
 /** Each month fear fades by this much, goodwill by this much, and goodwill by one for every HEAT_SOURS of block heat. */
 export const FEAR_FADE = 2;
@@ -237,9 +241,9 @@ export const STANCES: Record<Stance, { label: string; hint: string }> = {
   firm: { label: 'Firm', hint: 'Business as usual: fear holds steady.' },
   ironfist: { label: 'Iron fist', hint: 'Make examples. Fear grows, goodwill falls, and the block warms up.' },
 };
-/** Paying off the beat on a block: a monthly envelope (less with Charm), and how much it cools the block and those around it. */
-export const BEAT_COST = 100;
-export const BEAT_MIN = 50;
+/** Paying off the beat on a block: a weekly envelope (less with Charm), and how much it cools the block and those around it. */
+export const BEAT_COST = 25;
+export const BEAT_MIN = 12;
 export const BEAT_COOL = 10;
 export const BEAT_AROUND = 3;
 /** Whether a family has the beat on this block paid off (a live job for it, not stalled). */
@@ -461,7 +465,7 @@ export const JOBS: Record<JobKind, JobInfo> = {
     work: 0,
     risky: false,
     stat: 'charm',
-    hint: 'One hood per bar. Each bar pours 15 cases a month.',
+    hint: 'One hood per bar. Each bar pours 4 cases a week.',
   },
   runGamble: {
     branch: 'gambling',
@@ -485,7 +489,7 @@ export const JOBS: Record<JobKind, JobInfo> = {
     work: 0,
     risky: false,
     stat: 'brains',
-    hint: 'One hood per still. Each makes 25 cases a month.',
+    hint: 'One hood per still. Each makes 6 cases a week.',
   },
   supply: {
     branch: 'bootlegging',
@@ -509,7 +513,7 @@ export const JOBS: Record<JobKind, JobInfo> = {
     work: 0,
     risky: false,
     stat: 'charm',
-    hint: 'About $250 a month (less with Charm). Halves raids and cools heat.',
+    hint: 'About $50 a week (less with Charm). Halves raids and cools heat.',
   },
   beat: {
     branch: 'police',
@@ -521,7 +525,7 @@ export const JOBS: Record<JobKind, JobInfo> = {
     work: 0,
     risky: false,
     stat: 'charm',
-    hint: 'About $100 a month (less with Charm). The cops on that block look the other way: it cools fast, the blocks around it a little, and raids there are halved.',
+    hint: 'About $20 a week (less with Charm). The cops on that block look the other way: it cools fast, the blocks around it a little, and raids there are halved.',
   },
   charity: {
     branch: 'protection',
@@ -608,7 +612,7 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
 }
 
 export function price(b: Building, f: FamilyId): number {
-  const base = 400 + b.protection * 2;
+  const base = 400 + b.protection * 8;
   return b.protectedBy === f ? Math.round(base * 0.75) : base;
 }
 
@@ -666,18 +670,18 @@ export const SPECIALISTS: Record<SpecialistKind, { name: string; title: string; 
   recruiter: {
     name: 'Benny Albrecht',
     title: 'Recruiter',
-    retainer: 120,
+    retainer: 30,
     hint: 'More, and better, hoods looking for work, at $60 instead of $100',
   },
-  armourer: { name: 'Ziggy Novak', title: 'Armourer', retainer: 150, hint: 'Guns cost $25 instead of $40; crews hit harder' },
-  mechanic: { name: 'Lena Sorensen', title: 'Mechanic', retainer: 120, hint: 'Cars cost $180 instead of $300; faster, and half the tails' },
+  armourer: { name: 'Ziggy Novak', title: 'Armourer', retainer: 40, hint: 'Guns cost $25 instead of $40; crews hit harder' },
+  mechanic: { name: 'Lena Sorensen', title: 'Mechanic', retainer: 30, hint: 'Cars cost $180 instead of $300; faster, and half the tails' },
   consigliere: {
     name: 'Aurelio Ferro',
     title: 'Consigliere',
-    retainer: 150,
+    retainer: 40,
     hint: 'Reads the month for you: trends, forecasts, a read on Calloway, and options. A worrier, and not always right',
   },
-  lawyer: { name: 'J. Whitcombe Pruitt', title: 'Lawyer', retainer: 200, hint: 'Arrests stick half as often; time inside is shorter' },
+  lawyer: { name: 'J. Whitcombe Pruitt', title: 'Lawyer', retainer: 50, hint: 'Arrests stick half as often; time inside is shorter' },
 };
 
 export const has = (s: GameState, f: FamilyId, k: SpecialistKind) => s.families[f].specialists.includes(k);
@@ -685,9 +689,13 @@ export const hoodPrice = (s: GameState, f: FamilyId) => (has(s, f, 'recruiter') 
 export const gunPrice = (s: GameState, f: FamilyId) => (has(s, f, 'armourer') ? 25 : 40);
 export const carPrice = (s: GameState, f: FamilyId) => (has(s, f, 'mechanic') ? 180 : 300);
 
-export const WAGE = 30;
-export const LIQUOR_PER_BAR = 15;
-export const STILL_OUTPUT = 25;
+/** Weekly: a hood's pay packet, a lieutenant's starting cut and a jailed lieutenant's lawyer. */
+export const WAGE = 8;
+export const LT_CUT = 25;
+export const LAWYER_FEES = 25;
+/** Cases a week. */
+export const LIQUOR_PER_BAR = 4;
+export const STILL_OUTPUT = 6;
 export const MARKET_LIQUOR = 15;
 export const WHOLESALE_LIQUOR = 8;
 export const FITOUT_COST = 300;
@@ -695,10 +703,15 @@ export const PHONE_COST = 150;
 export const REWARD_COST = 300;
 /** Experience a hood needs before they can be made a lieutenant. */
 export const PROMOTE_XP = 5;
-export const INCOME: Record<string, number> = { speakeasy: 600, gambling: 450 };
+/** A back room's takings, a week. */
+export const INCOME: Record<string, number> = { speakeasy: 150, gambling: 115 };
 /** What an owned building makes from its legitimate front each month. */
-export const LEGIT_TRADE = 50;
-/** Rough monthly worth of a still's liquor, for the Wealth map only. */
+/** A front's honest takings, a week. */
+export const LEGIT_TRADE = 12;
+/** The precinct captain's weekly envelope: less with Charm, never below the floor. */
+export const CAPTAIN_COST = 65;
+export const CAPTAIN_MIN = 40;
+/** Rough monthly worth of a still's liquor, for the Wealth map only (the map works in months). */
 const STILL_WORTH = 250;
 
 /**
@@ -708,8 +721,8 @@ const STILL_WORTH = 250;
  */
 export function wealth(b: Building): number {
   if (b.racket === 'still') return STILL_WORTH;
-  if (b.racket) return INCOME[b.racket];
-  return b.protection + (b.owner ? LEGIT_TRADE : 0);
+  if (b.racket) return INCOME[b.racket] * WEEKS;
+  return (b.protection + (b.owner ? LEGIT_TRADE : 0)) * WEEKS;
 }
 
 // ---------------------------------------------------------------- hoods

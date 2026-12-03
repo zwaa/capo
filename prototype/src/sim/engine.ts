@@ -42,6 +42,10 @@ import {
   BRANCHES,
   DAYS,
   WEEK,
+  WEEKS,
+  CAPTAIN_MIN,
+  CAPTAIN_COST,
+  LAWYER_FEES,
   atOrders,
   FITOUT_COST,
   INCOME,
@@ -153,6 +157,10 @@ const HEAT: Record<Posture, number> = { quiet: 1, firm: 4, loud: 9 };
 /** Sign-up odds next to (or away from) our turf, and the extra days a job takes off it. */
 export const TURF_BONUS = 0.15;
 export const OFF_TURF_DAYS = 2;
+/** Past its patience, an uncollected door gives up with this chance each week. */
+const DROP_ODDS = 0.16;
+/** What a lieutenant asks for when they want a bigger cut, a week. */
+const RAISE = 10;
 /** Tenants say yes more easily than shopkeepers. */
 export const HOME_EASE = 0.15;
 const FORCE: Record<Posture, number> = { quiet: 0.8, firm: 1, loud: 1.3 };
@@ -810,6 +818,7 @@ export function startMonth(s: GameState): void {
   }
   for (const f of ['player', 'rival'] as const) {
     s.families[f].ledger = [];
+    s.families[f].weekEnds = [];
     s.families[f].heatLog = [];
   }
   s.blockHeatLog = [];
@@ -1843,7 +1852,7 @@ function signUp(s: GameState, b: Building, p: Person, posture: Posture, j?: Job)
   if (posture === 'quiet') addMood(s, f, b, 'goodwill', Math.ceil(2 * k), `${b.name} signed up politely`);
   else addMood(s, f, b, 'fear', Math.ceil((posture === 'loud' ? 4 : 2) * k), `${b.name} signed up (${posture})`);
   if (posture === 'loud') addMood(s, f, b, 'goodwill', -Math.ceil(2 * k), `${b.name} signed up (loud)`);
-  log(s, `${(j && squadNames(s, j)) || first(p)} signed up ${b.name}. It pays $${b.protection} a month.`, f);
+  log(s, `${(j && squadNames(s, j)) || first(p)} signed up ${b.name}. It pays $${b.protection} a week.`, f);
   if (f === 'rival' && !isHome(b) && onTurf(s, 'player', b, b.id))
     notice(s, 'rival', 'info', `Calloway signed up ${b.name}`, 'It is right next to our turf.', b);
   allocate(s, f);
@@ -2837,6 +2846,7 @@ function endWeek(s: GameState): void {
   const run = s.run!;
   run.weeksDone = run.day / WEEK;
   run.paused = true;
+  for (const f of ['player', 'rival'] as const) settleWeek(s, f);
   for (const p of s.people) p.jobs = p.jobs.filter((j) => !j.done);
   planFamily(s, 'rival');
   wire(s);
@@ -3235,8 +3245,14 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
 export function endMonth(s: GameState): void {
   const run = s.run;
   if (!run || run.queue.length || run.day < DAYS) return;
-  for (const b of s.buildings) b.took = 0;
-  for (const f of ['player', 'rival'] as const) settle(s, f);
+  for (const f of ['player', 'rival'] as const) {
+    settleWeek(s, f);
+    settleMonth(s, f);
+  }
+  for (const b of s.buildings) {
+    b.took = b.tally;
+    b.tally = 0;
+  }
   coolBlocks(s);
   settleMood(s);
   people(s);
@@ -3295,7 +3311,8 @@ function skim(s: GameState, f: FamilyId, p: Person | undefined, income: number, 
   spend(s, f, Math.round(income * 0.15), `${where}: takings came up short`);
 }
 
-function settle(s: GameState, f: FamilyId): void {
+/** The week's money: collections, takings and the pay packets. Heat and the slower things wait for the month. */
+function settleWeek(s: GameState, f: FamilyId): void {
   const fam = s.families[f];
 
   // Protection: the collectors get round as many doors as they can (five shops,
@@ -3310,18 +3327,18 @@ function settle(s: GameState, f: FamilyId): void {
     if (room >= cost) {
       room -= cost;
       take += b.protection;
-      b.took = b.protection;
+      b.tally += b.protection;
       got++;
       b.uncollected = 0;
     } else {
       b.uncollected++;
-      if (b.uncollected >= patience(s, f, b) && chance(s, 0.5)) {
-        const months = b.uncollected;
+      if (b.uncollected >= patience(s, f, b) && chance(s, DROP_ODDS)) {
+        const weeks = b.uncollected;
         b.protectedBy = null;
         b.uncollected = 0;
-        log(s, `${b.name} stopped paying. Nobody had been round in months.`, f);
+        log(s, `${b.name} stopped paying. Nobody had been round in weeks.`, f);
         if (f === 'player')
-          notice(s, 'stopped', 'alarm', `${b.name} stopped paying`, `Nobody had been round for ${months} months. It pays nobody now.`, b);
+          notice(s, 'stopped', 'alarm', `${b.name} stopped paying`, `Nobody had been round for ${weeks} weeks. It pays nobody now.`, b);
       }
     }
   });
@@ -3350,7 +3367,11 @@ function settle(s: GameState, f: FamilyId): void {
     }
     if (need) spend(s, f, need * MARKET_LIQUOR, `${need} cases bought on the open market`);
     let inc = 0;
-    for (const b of bars.slice(0, open)) inc += b.took = ownCut(s, f, b, INCOME.speakeasy);
+    for (const b of bars.slice(0, open)) {
+      const got = ownCut(s, f, b, INCOME.speakeasy);
+      b.tally += got;
+      inc += got;
+    }
     earn(s, f, inc, `${open} speakeas${open === 1 ? 'y' : 'ies'}`);
     skim(s, f, run_!.p, inc, 'Speakeasies');
   }
@@ -3360,7 +3381,11 @@ function settle(s: GameState, f: FamilyId): void {
   const dealing = gam && !gam.j.stalled ? Math.min(dens.length, gam.j.hoods) : 0;
   if (dealing) {
     let inc = 0;
-    for (const b of dens.slice(0, dealing)) inc += b.took = ownCut(s, f, b, INCOME.gambling);
+    for (const b of dens.slice(0, dealing)) {
+      const got = ownCut(s, f, b, INCOME.gambling);
+      b.tally += got;
+      inc += got;
+    }
     earn(s, f, inc, `${dealing} gambling den${dealing === 1 ? '' : 's'}`);
     skim(s, f, gam!.p, inc, 'Gambling');
   }
@@ -3370,28 +3395,33 @@ function settle(s: GameState, f: FamilyId): void {
     fam.liquor = 40;
     earn(s, f, sell * WHOLESALE_LIQUOR, `${sell} spare cases sold to other bars`);
   }
-  for (const b of owned(s, f)) b.took += LEGIT_TRADE;
+  for (const b of owned(s, f)) b.tally += LEGIT_TRADE;
   const fronts = owned(s, f).length;
   if (fronts) earn(s, f, fronts * LEGIT_TRADE, `Legit trade at ${fronts} front${fronts === 1 ? '' : 's'}`);
 
   // Costs.
   const pay = jobOf(s, f, 'payoff');
-  if (fam.captain && pay) spend(s, f, Math.max(150, 250 - pay.p.charm * 10), figureName(s, 'captain'));
-  for (const p of members(s, f)) {
-    for (const j of p.jobs.filter((x) => x.kind === 'beat' && x.target && !x.stalled)) {
-      const id = j.target!;
-      spend(s, f, Math.max(BEAT_MIN, BEAT_COST - p.charm * 5), `The beat on ${blockName(s, id)}`);
-      addBlockHeat(s, id, -BEAT_COOL, `Beat cops paid to look the other way`, f);
-      for (const n of nextBlocks(s, id)) addBlockHeat(s, n, -BEAT_AROUND, `Beat cops next door paid off`, f);
-    }
-  }
+  if (fam.captain && pay) spend(s, f, Math.max(CAPTAIN_MIN, CAPTAIN_COST - pay.p.charm * 3), figureName(s, 'captain'));
+  for (const p of members(s, f))
+    for (const j of p.jobs.filter((x) => x.kind === 'beat' && x.target && !x.stalled))
+      spend(s, f, Math.max(BEAT_MIN, BEAT_COST - p.charm), `The beat on ${blockName(s, j.target!)}`);
   const crew = totalHoods(s, f);
   if (crew) spend(s, f, crew * WAGE, `Wages for ${crew} hoods`);
   for (const l of lieutenants(s, f))
-    spend(s, f, l.status === 'jailed' ? 100 : l.cut, l.status === 'jailed' ? `Lawyer's fees for ${first(l)}` : `${first(l)}'s cut`);
+    spend(s, f, l.status === 'jailed' ? LAWYER_FEES : l.cut, l.status === 'jailed' ? `Lawyer's fees for ${first(l)}` : `${first(l)}'s cut`);
   for (const k of fam.specialists) spend(s, f, SPECIALISTS[k].retainer, `${SPECIALISTS[k].title}'s retainer`);
+  fam.weekEnds.push(fam.ledger.length);
+}
 
-  // Heat.
+/** The month's slow reckoning: what the envelopes bought, and what the papers forgot. */
+function settleMonth(s: GameState, f: FamilyId): void {
+  const fam = s.families[f];
+  for (const p of members(s, f))
+    for (const j of p.jobs.filter((x) => x.kind === 'beat' && x.target && !x.stalled)) {
+      const id = j.target!;
+      addBlockHeat(s, id, -BEAT_COOL, `Beat cops paid to look the other way`, f);
+      for (const n of nextBlocks(s, id)) addBlockHeat(s, n, -BEAT_AROUND, `Beat cops next door paid off`, f);
+    }
   addHeat(s, f, -6, 'The newspapers moved on');
   if (fam.captain) addHeat(s, f, -5, 'Captain looking the other way');
   const share = (owned(s, f).length + protectedBy(s, f).length) / s.buildings.length;
@@ -3502,7 +3532,7 @@ export function desk(s: GameState, happened: Notice[]): Notice[] {
       at: blockCentre(s, s.truce.block),
     });
   for (const b of owned(s, 'player')) {
-    if ((b.racket === 'speakeasy' || b.racket === 'gambling') && !b.raided && b.took <= LEGIT_TRADE)
+    if ((b.racket === 'speakeasy' || b.racket === 'gambling') && !b.raided && b.took <= LEGIT_TRADE * WEEKS)
       out.push({
         kind: 'short',
         level: 'warn',
@@ -3592,7 +3622,7 @@ function people(s: GameState): void {
             text: `wants ${want.name} as their own: they'd keep half of what it makes`,
             age: 0,
           }
-        : { kind: 'raise', amount: 50, buildingId: null, text: 'wants a bigger cut: +$50 a month', age: 0 };
+        : { kind: 'raise', amount: RAISE, buildingId: null, text: `wants a bigger cut: +$${RAISE} a week`, age: 0 };
       if (p.family === 'player') s.stats.demandsSeen++;
     }
     p.plotting = (p.loyalty < 30 && p.ambition > 50) || (!!p.demand && p.demand.age >= 3 && p.loyalty < 40) || p.loyalty < 15;

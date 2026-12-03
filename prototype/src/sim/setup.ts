@@ -1,7 +1,7 @@
 import { chance, int, pick, shuffle } from './rng';
 import type { RngHolder } from './rng';
 import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Posture, Racket, Trait } from './types';
-import { BRANCHES, LIKED_MOOD, STREET_NAMES, allBlocks, dist, moodOf } from './util';
+import { BRANCHES, LIKED_MOOD, LT_CUT, STREET_NAMES, allBlocks, dist, moodOf } from './util';
 
 export const WIDTH = 12;
 export const HEIGHT = 8;
@@ -365,7 +365,7 @@ export function makePerson(
     loyalty: role === 'boss' ? 100 : 60,
     ambition: role === 'boss' ? 0 : 25,
     authority: 60,
-    cut: role === 'boss' ? 0 : 100,
+    cut: role === 'boss' ? 0 : LT_CUT,
     status: 'active',
     recover: 0,
     x: at.x,
@@ -419,7 +419,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     suits: fronts[i].suits,
     x: p.x,
     y: p.y,
-    protection: int(h, 4, 8) * 25,
+    protection: int(h, 5, 10) * 5,
     protectedBy: null,
     owner: null,
     racket: null,
@@ -427,6 +427,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     raided: false,
     uncollected: 0,
     took: 0,
+    tally: 0,
     refused: false,
     feel: calm(),
   }));
@@ -456,7 +457,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       suits: 'speakeasy',
       x: p.x,
       y: p.y,
-      protection: int(h, 1, 3) * 10,
+      protection: int(h, 1, 3) * 2 + 1,
       protectedBy: p !== home && held.some((b) => dist(b, p) <= 1) ? 'rival' : null,
       owner: null,
       racket: null,
@@ -464,6 +465,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       raided: false,
       uncollected: 0,
       took: 0,
+      tally: 0,
       refused: false,
       feel: calm(),
     });
@@ -559,6 +561,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
         heatLog: [],
         stances: {},
         ledger: [],
+        weekEnds: [],
         actions: 2,
         actionDebt: 0,
         branches: allTo('boss'),
@@ -580,6 +583,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
         heatLog: [],
         stances: {},
         ledger: [],
+        weekEnds: [],
         actions: 2,
         actionDebt: 0,
         branches: rivalBranches,

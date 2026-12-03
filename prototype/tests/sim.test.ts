@@ -66,6 +66,8 @@ import {
   FEAR_FADE,
   DAYS,
   WEEK,
+  WEEKS,
+  LEGIT_TRADE,
   atOrders,
 } from '../src/sim/util';
 
@@ -263,8 +265,9 @@ describe('homes and blocks', () => {
     let n = 0;
     while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
-    expect(paid.took).toBe(paid.protection);
-    expect(front.took).toBe(50);
+    // Collected every week of the month: four weeks' protection, four weeks' honest trade.
+    expect(paid.took).toBe(paid.protection * WEEKS);
+    expect(front.took).toBe(LEGIT_TRADE * WEEKS);
     // Same door, nobody collecting next month: it pays nothing.
     boss.jobs = [];
     startMonth(s);
@@ -494,11 +497,12 @@ describe('fear and goodwill', () => {
     bossOf(s, 'player').jobs = [];
     const b = freeShop(s);
     b.protectedBy = 'player';
-    b.uncollected = 1;
+    // Two months uncollected: an ordinary door may give up now; a frightened one waits another month.
+    b.uncollected = 2 * WEEKS;
     addMood(s, 'player', b, 'fear', 60, 'test');
     playMonth(s);
     expect(b.protectedBy).toBe('player');
-    expect(b.uncollected).toBe(2);
+    expect(b.uncollected).toBe(3 * WEEKS);
   });
   it('stances: generous costs money and builds goodwill; iron fist builds fear and heat; firm holds fear', () => {
     const s = createGame(14);
@@ -556,7 +560,8 @@ describe('the desk', () => {
     a.uncollected = 1;
     b.owner = 'player';
     b.racket = 'speakeasy';
-    b.took = 50;
+    // Only the front's honest trade came in: nobody ran the back room.
+    b.took = LEGIT_TRADE * WEEKS;
     s.blockHeat[blockId(a)] = 45;
     s.families.player.heat = 60;
     const d = desk(s, []);
@@ -601,7 +606,8 @@ describe('the briefing', () => {
     s.families.player.specialists.push('consigliere');
     const b = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
     b.protectedBy = 'player';
-    b.uncollected = 1;
+    // A month without a visit: one more and it may stop paying.
+    b.uncollected = WEEKS;
     const moved = { kind: 'rival' as const, level: 'alarm' as const, title: 'x', text: 'x', at: { x: b.x, y: b.y } };
     brief(s, [moved]);
     const second = brief(s, [moved]);
@@ -975,6 +981,30 @@ describe('a full year', () => {
     }
     expect(stops).toEqual([WEEK, 2 * WEEK, 3 * WEEK]);
     expect(s.run!.day).toBe(DAYS);
+  });
+
+  it('pays out every week: protection in, wages out, and the ledger marks where each week ends', () => {
+    const s = createGame(14, undefined, false);
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const shop = s.buildings.find((b) => b.kind === 'shop' && !b.owner && !b.protectedBy)!;
+    shop.protectedBy = 'player';
+    addJob(s, boss.id, 'collect', null);
+    const cash = s.families.player.cash;
+    startMonth(s);
+    let r = stepDay(s);
+    for (let n = 0; r !== 'week' && n < 50; n++) {
+      s.run!.queue = [];
+      r = stepDay(s);
+    }
+    const fam = s.families.player;
+    expect(fam.weekEnds).toEqual([fam.ledger.length]);
+    expect(fam.ledger.some((l) => l.label.startsWith('Protection') && l.amount === shop.protection)).toBe(true);
+    expect(fam.ledger.some((l) => l.label.startsWith('Wages'))).toBe(true);
+    expect(fam.cash - cash).toBe(fam.ledger.reduce((n, l) => n + l.amount, 0));
+    // The month's total for the Income map waits for the month's end.
+    expect(shop.took).toBe(0);
+    expect(shop.tally).toBe(shop.protection);
   });
 
   it('a job under way keeps its progress across a week', () => {
