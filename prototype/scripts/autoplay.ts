@@ -11,6 +11,7 @@ import {
   createGame,
   endMonth,
   startMonth,
+  startWeek,
   stepDay,
   transferHoods,
 } from '../src/sim/engine';
@@ -95,6 +96,10 @@ export function autoplay(seed: number, verbose = false, random = false, lessons 
     for (;;) {
       const r = stepDay(s);
       if (r === 'done') break;
+      if (r === 'week') {
+        manage(s);
+        startWeek(s);
+      }
       if (r === 'card') {
         const c = s.run!.queue[0];
         const opts = c.options.filter((o) => !o.disabled && o.id !== 'replan');

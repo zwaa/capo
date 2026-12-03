@@ -80,10 +80,12 @@ export interface Building {
   racket: Racket | null;
   telephone: boolean;
   raided: boolean;
-  /** Months in a row nobody collected. Shops stop paying after a while. */
+  /** Weeks in a row nobody collected. Shops stop paying after a while. */
   uncollected: number;
   /** What it brought its holder last month, before costs and skims (for the Income map). */
   took: number;
+  /** What it has brought in so far this month: becomes `took` at month end. */
+  tally: number;
   /** Turned away a block sign-up this month (quietly): the crew moves on until next month. */
   refused: boolean;
   /** How the people here (the shopkeeper, or the household) feel about each family. A block's mood is the average of its doors. */
@@ -172,7 +174,10 @@ export interface Family {
   /** HQ heat: what's about the family rather than a place (talk, the papers, complaints). High HQ heat risks a raid on HQ. */
   heat: number;
   heatLog: Line[];
+  /** This month's books so far, oldest first. */
   ledger: Line[];
+  /** Where each week's books end in the ledger (an index into it), one per week settled this month. */
+  weekEnds: number[];
   actions: number;
   actionDebt: number;
   /** Who runs each branch (person id). */
@@ -252,6 +257,10 @@ export interface ScheduledEvent {
 
 export interface MonthRun {
   day: number;
+  /** Weeks of this month already played. */
+  weeksDone: number;
+  /** Stopped at a week's end, waiting for orders. */
+  paused: boolean;
   queue: Card[];
   scheduled: ScheduledEvent[];
   changesLeft: number;

@@ -28,7 +28,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'street',
     title: 'Work the street',
-    body: 'You have your cousins Vito and Carlo, two pistols and $300. Start where everyone starts: protection. Your list already has **Collect protection** and one **Sign up a shop** job. Add more sign-ups for the shops near your room: **click a shop on the map** and choose an order. Homes pay too, a little: click one to **sign up the whole block**, door to door. Each job takes whoever suits it best: Carlo can talk, Vito can lean. Every shop that signs up pays each month, as long as someone goes round to collect. How you ask matters: a quiet word earns goodwill, a firm or loud one earns fear, and the street remembers both.',
+    body: 'You have your cousins Vito and Carlo, two pistols and $300. Start where everyone starts: protection. Your list already has **Collect protection** and one **Sign up a shop** job. Add more sign-ups for the shops near your room: **click a shop on the map** and choose an order. Homes pay too, a little: click one to **sign up the whole block**, door to door. Each job takes whoever suits it best: Carlo can talk, Vito can lean. Every shop that signs up pays each week, as long as someone goes round to collect. How you ask matters: a quiet word earns goodwill, a firm or loud one earns fear, and the street remembers both.',
     goal: 'Get 4 shops paying protection',
     done: (s) => protectedShops(s, 'player').length >= 4,
     start: (s) => {
@@ -57,7 +57,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'vice',
     title: 'Open a back room',
-    body: '**Fit out a back room** (Fronts) for $300. The front decides the racket. Then add **Run the speakeasies** or **Run the gambling** with a hood for each. Bars pour 15 cases a month: buy it on the open market, or build a still and a supply run.',
+    body: '**Fit out a back room** (Fronts) for $300. The front decides the racket. Then add **Run the speakeasies** or **Run the gambling** with a hood for each. Bars pour 4 cases a week: buy it on the open market, or build a still and a supply run.',
     goal: 'Open your first racket',
     done: (s) => rackets(s, 'player').length >= 1,
     finish: (s) => offer(s, 1),
@@ -65,7 +65,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'trouble',
     title: 'Calloway notices',
-    body: "Rosa Marchetti, who knows every bar in the ward, wants in. Take her on; with her charm she'd run the speakeasies well once you promote her. And Big Jim Calloway has noticed you. Expect his men leaning on your shops, and fists if yours are about. Hurt his people or take his property and it turns to guns. **Guard** what matters (Enforcement), put a **telephone** where your people work (Fronts), and when the clock stops for bad news, use a **Change of Plans**. His old blocks know him, and doors there are hard to take: the **Mood** map shows how each block feels about you. **Charity** and **Intimidation** (click a block) and a **stance** on your own blocks work that. Each month, what needs your attention lands on the **Desk** tab and is marked on the map. Some of his men will make it personal: the **Streets** tab lists them, and anyone there can be **warned**, **roughed up** or **hit**. Who they are sets the price. If he asks for a **sit-down**, a truce over one block is on the table.",
+    body: "Rosa Marchetti, who knows every bar in the ward, wants in. Take her on; with her charm she'd run the speakeasies well once you promote her. And Big Jim Calloway has noticed you. Expect his men leaning on your shops, and fists if yours are about. Hurt his people or take his property and it turns to guns. **Guard** what matters (Enforcement), put a **telephone** where your people work (Fronts), and when the clock stops for bad news, use a **Change of Plans**. His old blocks know him, and doors there are hard to take: the **Mood** map shows how each block feels about you. **Charity** and **Intimidation** (click a block) and a **stance** on your own blocks work that. Each week, what needs your attention lands on the **Desk** tab and is marked on the map. Some of his men will make it personal: the **Streets** tab lists them, and anyone there can be **warned**, **roughed up** or **hit**. Who they are sets the price. If he asks for a **sit-down**, a truce over one block is on the table.",
     goal: 'Survive a fight, or make a Change of Plans',
     done: (s) => s.stats.fights >= 1 || s.stats.changes >= 1,
     start: (s) => notice(s),

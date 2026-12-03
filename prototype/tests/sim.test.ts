@@ -30,6 +30,7 @@ import {
   purchase,
   reach,
   startMonth,
+  startWeek,
   stepDay,
 } from '../src/sim/engine';
 import { brief } from '../src/sim/brief';
@@ -63,7 +64,19 @@ import {
   moodOf,
   CHARITY_GOODWILL,
   FEAR_FADE,
+  DAYS,
+  WEEK,
+  WEEKS,
+  LEGIT_TRADE,
+  atOrders,
 } from '../src/sim/util';
+
+/** One day, carrying straight on at a week's end (orders unchanged). */
+function step(s: GameState) {
+  const r = stepDay(s);
+  if (r === 'week') startWeek(s);
+  return r;
+}
 
 /** Take Sal on (as the first lesson would) and promote him. */
 function salAsLieutenant(s: GameState) {
@@ -250,15 +263,16 @@ describe('homes and blocks', () => {
     addJob(s, boss.id, 'collect', null);
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
-    expect(paid.took).toBe(paid.protection);
-    expect(front.took).toBe(50);
+    // Collected every week of the month: four weeks' protection, four weeks' honest trade.
+    expect(paid.took).toBe(paid.protection * WEEKS);
+    expect(front.took).toBe(LEGIT_TRADE * WEEKS);
     // Same door, nobody collecting next month: it pays nothing.
     boss.jobs = [];
     startMonth(s);
     n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
     expect(paid.protectedBy).toBe('player');
     expect(paid.took).toBe(0);
@@ -289,7 +303,7 @@ describe('homes and blocks', () => {
     addJob(s, boss.id, 'block', blk, 'loud');
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     const ours = blockBuildings(s, blk).filter((b) => b.protectedBy === 'player');
     expect(ours.length).toBeGreaterThanOrEqual(3);
   });
@@ -338,14 +352,14 @@ describe('managing the crew', () => {
     expect(plan.start).toBeGreaterThan(1);
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     expect(last.done || last.progress > 0).toBe(true);
   });
 });
 
 describe('standing orders for idle hoods', () => {
   it('idle hoods on patrol pile in when someone leans on a door nearby: fists, nobody dies', () => {
-    const s = createGame(14);
+    const s = createGame(14, undefined, false);
     const boss = bossOf(s, 'player');
     boss.jobs = [];
     boss.idle = 'patrol';
@@ -359,7 +373,7 @@ describe('standing orders for idle hoods', () => {
     startMonth(s);
     let fightCards = 0;
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) {
+    while (step(s) !== 'done' && n++ < 200) {
       fightCards += s.run!.queue.filter((c) => c.kind === 'fight').length;
       s.run!.queue = [];
     }
@@ -369,13 +383,13 @@ describe('standing orders for idle hoods', () => {
     expect(s.people.filter((p) => p.status === 'dead')).toHaveLength(0);
   });
   it('drumming up business signs up homes next to our turf, and leaves nothing on the list', () => {
-    const s = createGame(14);
+    const s = createGame(14, undefined, false);
     const boss = bossOf(s, 'player');
     boss.jobs = [];
     boss.idle = 'canvass';
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     const ours = s.buildings.filter((b) => b.protectedBy === 'player');
     expect(ours.length).toBeGreaterThan(0);
     expect(ours.every((b) => b.kind === 'home')).toBe(true);
@@ -388,7 +402,7 @@ describe('local heat', () => {
   const playMonth = (s: GameState) => {
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
   };
   it('heat from a place lands on its block, shared, and leaves HQ alone', () => {
@@ -462,7 +476,7 @@ describe('fear and goodwill', () => {
   const playMonth = (s: GameState) => {
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
   };
   const freeShop = (s: GameState) => s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
@@ -483,11 +497,12 @@ describe('fear and goodwill', () => {
     bossOf(s, 'player').jobs = [];
     const b = freeShop(s);
     b.protectedBy = 'player';
-    b.uncollected = 1;
+    // Two months uncollected: an ordinary door may give up now; a frightened one waits another month.
+    b.uncollected = 2 * WEEKS;
     addMood(s, 'player', b, 'fear', 60, 'test');
     playMonth(s);
     expect(b.protectedBy).toBe('player');
-    expect(b.uncollected).toBe(2);
+    expect(b.uncollected).toBe(3 * WEEKS);
   });
   it('stances: generous costs money and builds goodwill; iron fist builds fear and heat; firm holds fear', () => {
     const s = createGame(14);
@@ -545,7 +560,8 @@ describe('the desk', () => {
     a.uncollected = 1;
     b.owner = 'player';
     b.racket = 'speakeasy';
-    b.took = 50;
+    // Only the front's honest trade came in: nobody ran the back room.
+    b.took = LEGIT_TRADE * WEEKS;
     s.blockHeat[blockId(a)] = 45;
     s.families.player.heat = 60;
     const d = desk(s, []);
@@ -563,7 +579,7 @@ describe('the desk', () => {
     s.families.player.heat = 100;
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
     expect(s.notices.some((x) => x.kind === 'hq')).toBe(true);
     startMonth(s);
@@ -578,7 +594,7 @@ describe('the briefing', () => {
     for (let m = 0; m < 2; m++) {
       startMonth(s);
       let n = 0;
-      while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+      while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
       endMonth(s);
     }
     expect(s.briefing!.facts[0]).toMatch(/^Net for the month: .*\(last month /);
@@ -590,7 +606,8 @@ describe('the briefing', () => {
     s.families.player.specialists.push('consigliere');
     const b = s.buildings.find((x) => x.kind === 'shop' && !x.owner && !x.protectedBy)!;
     b.protectedBy = 'player';
-    b.uncollected = 1;
+    // A month without a visit: one more and it may stop paying.
+    b.uncollected = WEEKS;
     const moved = { kind: 'rival' as const, level: 'alarm' as const, title: 'x', text: 'x', at: { x: b.x, y: b.y } };
     brief(s, [moved]);
     const second = brief(s, [moved]);
@@ -702,7 +719,7 @@ describe('anyone can be a target', () => {
   const playMonth = (s: GameState) => {
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
     endMonth(s);
   };
   it('lists the officials and press, the shop owners, our own people and the rival people in sight', () => {
@@ -947,11 +964,73 @@ describe('a full year', () => {
     const veterans = s.hoods.filter((h) => h.family === 'player' && h.xp >= PROMOTE_XP);
     expect(veterans.length + lieutenants(s, 'player').length).toBeGreaterThan(0);
   });
+  it('stops for orders at the end of each week, and only then can orders change', () => {
+    const s = createGame(11);
+    startMonth(s);
+    const stops: number[] = [];
+    let n = 0;
+    for (let r = stepDay(s); r !== 'done' && n++ < 200; r = stepDay(s)) {
+      if (s.run!.queue.length) s.run!.queue = [];
+      if (r === 'week') {
+        stops.push(s.run!.day);
+        expect(atOrders(s)).toBe(true);
+        expect(stepDay(s)).toBe('week');
+        startWeek(s);
+        expect(atOrders(s)).toBe(false);
+      }
+    }
+    expect(stops).toEqual([WEEK, 2 * WEEK, 3 * WEEK]);
+    expect(s.run!.day).toBe(DAYS);
+  });
+
+  it('pays out every week: protection in, wages out, and the ledger marks where each week ends', () => {
+    const s = createGame(14, undefined, false);
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const shop = s.buildings.find((b) => b.kind === 'shop' && !b.owner && !b.protectedBy)!;
+    shop.protectedBy = 'player';
+    addJob(s, boss.id, 'collect', null);
+    const cash = s.families.player.cash;
+    startMonth(s);
+    let r = stepDay(s);
+    for (let n = 0; r !== 'week' && n < 50; n++) {
+      s.run!.queue = [];
+      r = stepDay(s);
+    }
+    const fam = s.families.player;
+    expect(fam.weekEnds).toEqual([fam.ledger.length]);
+    expect(fam.ledger.some((l) => l.label.startsWith('Protection') && l.amount === shop.protection)).toBe(true);
+    expect(fam.ledger.some((l) => l.label.startsWith('Wages'))).toBe(true);
+    expect(fam.cash - cash).toBe(fam.ledger.reduce((n, l) => n + l.amount, 0));
+    // The month's total for the Income map waits for the month's end.
+    expect(shop.took).toBe(0);
+    expect(shop.tally).toBe(shop.protection);
+  });
+
+  it('a job under way keeps its progress across a week', () => {
+    const s = createGame(12);
+    const boss = bossOf(s, 'player');
+    const far = s.buildings.filter((b) => !b.owner && !b.protectedBy).sort((a, b) => dist(b, boss) - dist(a, boss))[0];
+    addJob(s, boss.id, 'signup', far.id);
+    const j = boss.jobs.find((x) => x.kind === 'signup')!;
+    startMonth(s);
+    let r = stepDay(s);
+    for (let n = 0; r !== 'week' && n < 50; n++) {
+      s.run!.queue = [];
+      r = stepDay(s);
+    }
+    expect(r).toBe('week');
+    const at = { x: j.x, y: j.y, days: j.days, progress: j.progress };
+    expect(at.x !== boss.homeX || at.y !== boss.homeY || j.done).toBe(true);
+    startWeek(s);
+    if (!j.done) expect({ x: j.x, y: j.y, days: j.days, progress: j.progress }).toEqual(at);
+  });
+
   it('runs a month day by day to the end', () => {
     const s = createGame(11);
     startMonth(s);
     let n = 0;
-    while (stepDay(s) !== 'done' && n++ < 100) if (s.run!.queue.length) s.run!.queue = [];
-    expect(s.run!.day).toBe(30);
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
+    expect(s.run!.day).toBe(DAYS);
   });
 });

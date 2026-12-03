@@ -23,6 +23,7 @@ import {
   score,
   setPosture,
   startMonth,
+  startWeek,
   stepDay,
   hireHood,
   hoodCost,
@@ -50,7 +51,12 @@ import type {
 } from '../sim/types';
 import {
   BRANCHES,
-  DAYS,
+  WEEK,
+  WEEKS,
+  weekName,
+  weekDate,
+  weekNo,
+  atOrders,
   IDLE_ORDERS,
   idleHoods,
   blockBuildings,
@@ -109,7 +115,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v15';
+const SAVE_KEY = 'capo-slice-v16';
 const SPEEDS = [0, 1100, 550, 220];
 
 interface Hot {
@@ -276,7 +282,7 @@ function renderBar(): void {
     .join('');
   bar.innerHTML = `
     <div class="logo">Capo<small>Vertical slice · v2</small></div>
-    <div class="stat"><b>${esc(monthName(s.month))}</b><span>Month ${s.month + 1} of ${s.lastMonth + 1}</span></div>
+    <div class="stat"><b>${esc(monthName(s.month))}</b><span>Week ${weekNo(s)} of ${(s.lastMonth + 1) * WEEKS}</span></div>
     <div class="stat explain" tabindex="0"><b>${money(p.cash)}</b><span>Cash</span>
       <div class="why"><h4>${s.run ? 'This month so far' : 'Last month'}</h4>${cash || '<p>No money has moved yet.</p>'}</div></div>
     <div class="stat explain" tabindex="0"><b>${p.heat}${hot ? ` · ${hot.h}` : ''}</b><span>HQ heat${hot ? ' · hottest block' : ''}</span>
@@ -297,7 +303,7 @@ function renderBar(): void {
     <div class="stat explain" tabindex="0"><b>${owned(s, 'player').length} · ${protectedBy(s, 'player').length}</b><span>Owned · Paying</span>
       <div class="why"><h4>Your piece of the ward</h4><p>${owned(s, 'player').length} buildings owned, ${rackets(s, 'player').length} with a racket, ${protectedBy(s, 'player').length} shops paying protection.</p>
       <p style="margin-top:6px">Calloway: ${owned(s, 'rival').length} owned, ${rackets(s, 'rival').length} rackets, ${protectedBy(s, 'rival').length} paying.</p>
-      <p style="margin-top:6px">Year-end score so far: ${Math.round(score(s, 'player')).toLocaleString('en-US')} (a win needs ${WIN_SCORE.toLocaleString('en-US')}).</p></div></div>
+      <p style="margin-top:6px">Score so far: ${Math.round(score(s, 'player')).toLocaleString('en-US')} (a win needs ${WIN_SCORE.toLocaleString('en-US')}).</p></div></div>
     <div class="stat"><b>${p.actions}</b><span>Meetings</span></div>
     <div class="spacer"></div>
     <button class="ghost" data-act="new">New game</button>
@@ -310,30 +316,30 @@ function jobStatus(j: Job, scope: string, plan?: JobPlan): { text: string; cls: 
   if (scope === 'plans') return { text: JOBS[j.kind].ongoing ? 'Ongoing' : 'One-off', cls: '' };
   // Waiting for hands: the plan says when someone frees up to take it.
   if (j.stalled && plan?.start && !JOBS[j.kind].ongoing) return { text: `Waits for free hands: ${when(plan)}`, cls: 'warn' };
-  if (j.stalled && /hands|Nobody free/.test(j.stalled) && !JOBS[j.kind].ongoing)
-    return { text: `${j.stalled}: not this month`, cls: 'bad' };
+  if (j.stalled && /hands|Nobody free/.test(j.stalled) && !JOBS[j.kind].ongoing) return { text: `${j.stalled}: not this week`, cls: 'bad' };
   if (j.stalled) return { text: j.stalled, cls: 'bad' };
   if (j.need === 0) return { text: JOBS[j.kind].ongoing ? 'Nothing to do yet' : 'Ready', cls: 'idle' };
   const car = j.car ? ' · car' : '';
   const who = squadNames(s, j);
   if (j.hoods < j.need) return { text: `${who}: ${j.hoods} of ${j.need} hands, only partly done${car}`, cls: 'warn' };
-  const days = plan?.start && !JOBS[j.kind].ongoing ? ` · ${when(plan)}` : JOBS[j.kind].ongoing ? ' · all month' : '';
+  const days = plan?.start && !JOBS[j.kind].ongoing ? ` · ${when(plan)}` : JOBS[j.kind].ongoing ? ' · every day' : '';
   return { text: `${who}${car}${days}`, cls: 'ok' };
 }
 
-/** "days 3-8", "about day 12 to 19", "starts day 25, runs into next month". */
+/** "done this week", "about 2 weeks", "waits for hands until next week". Counted from now. */
 function when(plan: JobPlan): string {
   const { start, end } = plan;
   if (!start || !end) return '';
-  if (end > DAYS) return `starts about day ${start}, runs into next month`;
-  return start === 1 ? `about days 1-${end}` : `about days ${start}-${end}`;
+  if (start > WEEK) return 'waits for hands until next week';
+  if (end <= WEEK) return start === 1 ? `done this week (about ${end} day${end === 1 ? '' : 's'})` : `days ${start}-${end}, done this week`;
+  return `about ${Math.ceil(end / WEEK)} weeks`;
 }
 
 /** A line under the list: how much of the month this crew's plan fills. */
 function planSummary(p: Person, freeFrom: number[]): string {
   if (!freeFrom.length) return '';
-  const idle = freeFrom.filter((d) => d < DAYS - 2);
-  if (!idle.length) return '<p class="plan-sum">Every pair of hands is busy all month.</p>';
+  const idle = freeFrom.filter((d) => d < WEEK - 1);
+  if (!idle.length) return '<p class="plan-sum">Every pair of hands is busy all week.</p>';
   const from = Math.min(...idle);
   const n = idle.length;
   const when = from ? `idle from about day ${from + 1}` : 'with nothing to do';
@@ -373,7 +379,7 @@ function hoodRow(h: Hood): string {
     )
     .join('');
   const promote = h.xp >= PROMOTE_XP ? actButton({ kind: 'promote', hood: h.id }, 'Promote (1 meeting)') : '';
-  const fire = s.run
+  const fire = !atOrders(s)
     ? ''
     : `<button class="small ${firing === h.id ? 'danger' : ''}" data-fire="${h.id}" title="They leave the family. A loose-lipped one talks.">${firing === h.id ? `Let ${esc(hoodFirst(h))} go?` : 'Let go'}</button>`;
   return `<div class="hood ${h.status === 'active' ? '' : 'out'}" title="${esc(h.bio)}">
@@ -393,7 +399,7 @@ function jobList(p: Person, jobs: Job[], scope: 'orders' | 'plans'): string {
       const st = jobStatus(j, scope, plan);
       const bar =
         plan?.start && plan.end
-          ? `<i class="when" style="left:${((plan.start - 1) / DAYS) * 100}%;width:${(Math.min(DAYS, plan.end) - plan.start + 1) * (100 / DAYS)}%" aria-hidden="true"></i>`
+          ? `<i class="when" style="left:${(Math.min(WEEK, plan.start - 1) / WEEK) * 100}%;width:${(Math.max(0, Math.min(WEEK, plan.end) - plan.start + 1) * 100) / WEEK}%" aria-hidden="true"></i>`
           : '';
       return `<div class="job ${st.cls}">${bar}
         <span class="rank">${i + 1}</span>
@@ -496,7 +502,7 @@ function lessonCard(): string {
   if (!s.lessons.on) return '';
   const l = currentLesson(s);
   if (!l)
-    return `<section class="lesson"><h3>Lessons</h3><p class="hint">All ${LESSONS.length} lessons done. The rest of the year is yours.</p></section>`;
+    return `<section class="lesson"><h3>Lessons</h3><p class="hint">All ${LESSONS.length} lessons done. The rest of the season is yours.</p></section>`;
   if (lessonFolded)
     return `<section class="lesson folded"><div class="lesson-head"><h3>Lesson ${s.lessons.index + 1}: ${esc(l.title)}</h3><button class="link" data-act="lesson-fold">Show</button></div><p class="goal">Goal: ${esc(l.goal)}</p></section>`;
   return `<section class="lesson">
@@ -590,7 +596,7 @@ function hiringHall(): string {
     .join('');
   return `<section>
     <h3>Looking for work</h3>
-    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a month each.</p>
+    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a week each.</p>
     ${hall || '<p class="hint">Nobody this month.</p>'}
   </section>`;
 }
@@ -605,7 +611,7 @@ function goods(): string {
     <h3>Supplies</h3>
     ${row('gun', 'Pistols', `${fam.guns} for ${armedOf(hoods)}${fam.guns < gunHands(s, 'player') ? ': some go in bare-handed' : ': everyone is armed'}.`)}
     ${row('car', 'Cars', `${fam.cars} in the garage. Hits, takeovers and supply runs need one each.`)}
-    <div class="supply"><span><b>Liquor</b><small>${fam.liquor} cases. Bars pour 15 a month each; stills make 25.</small></span></div>
+    <div class="supply"><span><b>Liquor</b><small>${fam.liquor} cases. Bars pour 4 a week each; stills make 6.</small></span></div>
   </section>`;
 }
 
@@ -621,7 +627,7 @@ function meetings(): string {
   const spec = (k: SpecialistKind) => {
     const info = SPECIALISTS[k];
     const hired = fam.specialists.includes(k);
-    return `<div class="meeting"><span><b>${esc(info.title)}</b>${hired ? ` · ${esc(info.name)}` : ''}<small>${esc(info.hint)}. ${money(info.retainer)} a month.</small></span>
+    return `<div class="meeting"><span><b>${esc(info.title)}</b>${hired ? ` · ${esc(info.name)}` : ''}<small>${esc(info.hint)}. ${money(info.retainer)} a week.</small></span>
       ${hired ? '<span class="chip ok">Hired</span>' : actButton({ kind: 'specialist', which: k }, 'Hire')}</div>`;
   };
   const ready = s.hoods.filter((h) => h.family === 'player' && h.xp >= PROMOTE_XP).length;
@@ -692,7 +698,7 @@ function renderOrders(): string {
     ${lessonCard()}
     <nav class="tabs" role="tablist" aria-label="Orders">${tabs}</nav>
     <div class="tab-body" role="tabpanel">${tabBody()}</div>
-    <section class="begin"><button class="primary" data-act="begin">Begin the month</button></section>`;
+    <section class="begin"><button class="primary" data-act="begin">Begin the week</button></section>`;
 }
 
 function tabBody(): string {
@@ -704,7 +710,7 @@ function tabBody(): string {
     case 'family': {
       const ours = members(s, 'player');
       return `${candidates()}
-        <section><div class="tab-head"><h2>Orders for ${esc(monthName(s.month))}</h2></div>
+        <section><div class="tab-head"><h2>Orders for ${esc(weekName(s))}</h2></div>
           <p class="hint">Each person works down their own list, top first. Click someone to see and change their jobs.</p>
           <div class="rows">${ours.map((p) => personRow(p, ours.length === 1)).join('')}</div></section>
         ${hiringHall()}`;
@@ -741,8 +747,8 @@ function personRow(p: Person, alwaysOpen: boolean): string {
   const open = alwaysOpen || openCards.has(p.id);
   const plan = p.status === 'active' ? forecast(s, p) : null;
   const hands = plan?.freeFrom.length ?? 0;
-  const idle = plan ? plan.freeFrom.filter((d) => d < DAYS - 2).length : 0;
-  const busy = plan && hands ? Math.round((plan.freeFrom.reduce((n, d) => n + Math.min(DAYS, d), 0) / (hands * DAYS)) * 100) : 0;
+  const idle = plan ? plan.freeFrom.filter((d) => d < WEEK - 1).length : 0;
+  const busy = plan && hands ? Math.round((plan.freeFrom.reduce((n, d) => n + Math.min(WEEK, d), 0) / (hands * WEEK)) * 100) : 0;
   const jobs = p.jobs.filter((j) => !j.done);
   const stalled = jobs.filter((j) => j.stalled).length;
   const st = statusOf(p);
@@ -866,9 +872,9 @@ function renderEdition(): string {
     : '';
   return `<div class="paper edition" role="dialog" aria-modal="true" aria-labelledby="ed-title">
     <div class="masthead">
-      <div class="dateline"><span>Vol. XLI · No. ${s.month + 112}</span><span>Two cents</span></div>
+      <div class="dateline"><span>Vol. XLI · No. ${weekNo(s) + 111}</span><span>Two cents</span></div>
       <h1 id="ed-title">The Morning Edition</h1>
-      <div class="dateline"><span>${esc(monthName(s.month))}</span><span>All the news the captain allows</span></div>
+      <div class="dateline"><span>${esc(weekName(s).replace('the week of ', 'Week of '))}</span><span>All the news the captain allows</span></div>
     </div>
     <div class="stories">
       ${lead ? `<article class="story lead"><h2>${esc(lead.headline)}</h2><p>${esc(lead.body)}</p></article>` : ''}
@@ -877,7 +883,7 @@ function renderEdition(): string {
         .map((n) => `<article class="story"><h2>${esc(n.headline)}</h2><p>${esc(n.body)}</p></article>`)
         .join('')}
     </div>
-    <p class="edition-foot">${onDeskLine}The ledger is made up for ${esc(monthName(Math.max(0, s.month - 1)))}.</p>
+    <p class="edition-foot">${onDeskLine}${s.run ? `The books close at the end of ${esc(monthName(s.month))}.` : `The ledger is made up for ${esc(monthName(Math.max(0, s.month - 1)))}.`}</p>
     <button class="primary go" data-act="to-work">To work</button>
   </div>`;
 }
@@ -1003,7 +1009,15 @@ function tick(): void {
   timer = 0;
   if (phase !== 'watch') return;
   map.beginStep(SPEEDS[speed] || 600);
-  if (stepDay(s) === 'done') {
+  const r = stepDay(s);
+  if (r === 'week') {
+    phase = 'paper';
+    note = '';
+    save();
+    render();
+    return;
+  }
+  if (r === 'done') {
     endMonth(s);
     phase = s.over ? 'over' : 'paper';
     note = '';
@@ -1076,7 +1090,7 @@ document.addEventListener('click', (e) => {
   if (d.mode) return setMode(d.mode as MapMode);
   if (d.noteShow) return showNotice(Number(d.noteShow));
   if (d.noteHide) {
-    dismissed.add(`${s.month}:${d.noteHide}`);
+    dismissed.add(`${weekNo(s)}:${d.noteHide}`);
     return render();
   }
   if (d.tab) return setTab(d.tab as Tab);
@@ -1221,7 +1235,8 @@ document.addEventListener('click', (e) => {
       render();
       return window.scrollTo({ top: 0 });
     case 'begin':
-      startMonth(s);
+      if (s.run?.paused) startWeek(s);
+      else startMonth(s);
       phase = 'watch';
       if (!speed) speed = 2;
       render();
@@ -1353,7 +1368,7 @@ function blockSummary(id: string): string {
     Boolean,
   );
   const free = bs.filter((b) => !holder(b)).reduce((t, b) => t + b.protection, 0);
-  return `${homes} homes, ${bs.length - homes} shops<br>${parts.join(' · ')}${free ? `<br>Up for grabs: ${money(free)} a month` : ''}${
+  return `${homes} homes, ${bs.length - homes} shops<br>${parts.join(' · ')}${free ? `<br>Up for grabs: ${money(free)} a week` : ''}${
     map.mode === 'income' ? blockBooks(bs) : map.mode === 'heat' ? blockHeatWhy(id) : map.mode === 'mood' ? blockMoodWhy(id) : ''
   }${stanceControl(id)}`;
 }
@@ -1612,7 +1627,7 @@ const NOTICE_MODE: Record<Notice['kind'], MapMode> = {
 
 /** The notices still on the desk, with their index in s.notices. */
 function onDesk(): (Notice & { i: number })[] {
-  return s.notices.map((n, i) => ({ ...n, i })).filter((n) => !dismissed.has(`${s.month}:${n.i}`));
+  return s.notices.map((n, i) => ({ ...n, i })).filter((n) => !dismissed.has(`${weekNo(s)}:${n.i}`));
 }
 
 /** Show a notice: switch to the map mode that explains it, and pulse the place. */
@@ -1654,7 +1669,7 @@ function deskPanel(): string {
       (all.length > DESK_SHOWN
         ? `<button class="link" data-act="desk-all">${deskAll ? 'Show fewer' : `Show all ${all.length}`}</button>`
         : '')
-    : `<p class="hint">${s.notices.length ? 'All filed.' : 'No telegrams yet. They come at the end of each month.'}</p>`;
+    : `<p class="hint">${s.notices.length ? 'All filed.' : 'No telegrams yet. They come at the end of each week.'}</p>`;
   const wire = s.wire.length
     ? s.wire.map((w) => `<p class="rumour"><em>${w.confidence}</em>${esc(w.text)}</p>`).join('')
     : '<p class="hint">Your informants heard nothing worth repeating.</p>';
@@ -1669,24 +1684,43 @@ function deskPanel(): string {
 /** The Ledger tab: last month's books, the month in numbers, and the last few months side by side. */
 function ledgerPanel(): string {
   const p = s.families.player;
-  const lines = p.ledger;
+  // The ledger holds the month so far (or, before a month starts, all of last month); weekEnds marks each week's last line.
+  const month = s.run ? s.month : Math.max(0, s.month - 1);
+  const weeks = p.weekEnds.map((end, i) => ({ k: i + 1, lines: p.ledger.slice(p.weekEnds[i - 1] ?? 0, end) }));
+  const last = weeks.at(-1);
+  const lines = last?.lines ?? [];
   const ins = lines.filter((l) => l.amount > 0);
   const outs = lines.filter((l) => l.amount < 0);
   const notes = lines.filter((l) => !l.amount);
   const sum = (xs: { amount: number }[]) => xs.reduce((n, x) => n + x.amount, 0);
   const row = (l: { label: string; amount: number }) =>
     `<tr><td>${esc(l.label)}</td><td class="num">${l.amount > 0 ? money(l.amount) : ''}</td><td class="num">${l.amount < 0 ? money(-l.amount) : ''}</td></tr>`;
-  const book = lines.length
+  const monthNet = sum(p.ledger.slice(0, p.weekEnds.at(-1) ?? 0));
+  const book = last
     ? `<table class="book">
-        <thead><tr><th>${esc(monthName(Math.max(0, s.month - 1)))}</th><th class="num">In</th><th class="num">Out</th></tr></thead>
+        <thead><tr><th>${esc(weekDate(month, last.k))}</th><th class="num">In</th><th class="num">Out</th></tr></thead>
         <tbody>${ins.map(row).join('')}${outs.map(row).join('')}</tbody>
         <tfoot>
           <tr><td>Totals</td><td class="num">${money(sum(ins))}</td><td class="num">${money(-sum(outs))}</td></tr>
-          <tr class="net"><td>Net for the month</td><td class="num" colspan="2">${money(sum(lines))}</td></tr>
+          <tr class="net"><td>Net for the week</td><td class="num" colspan="2">${money(sum(lines))}</td></tr>
+          <tr><td>${last.k === WEEKS ? `Net for ${esc(monthName(month))}` : `${esc(monthName(month))} so far`}</td><td class="num" colspan="2">${money(monthNet)}</td></tr>
           <tr><td>Cash in hand</td><td class="num" colspan="2">${money(p.cash)}</td></tr>
         </tfoot>
       </table>${notes.length ? `<div class="book-notes">${notes.map((l) => `<p>${esc(l.label)}</p>`).join('')}</div>` : ''}`
-    : `<p class="hint">${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}. The books start at the end of the first month.</p>`;
+    : `<p class="hint">${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}. The books start at the end of the first week.</p>`;
+  const weekly =
+    weeks.length > 1
+      ? `<table class="book">
+        <thead><tr><th>${esc(monthName(month))}</th><th class="num">In</th><th class="num">Out</th><th class="num">Net</th></tr></thead>
+        <tbody>${weeks
+          .map((w) => {
+            const i = sum(w.lines.filter((l) => l.amount > 0));
+            const o = sum(w.lines.filter((l) => l.amount < 0));
+            return `<tr><td>${esc(weekDate(month, w.k))}</td><td class="num">${money(i)}</td><td class="num">${money(-o)}</td><td class="num">${money(i + o)}</td></tr>`;
+          })
+          .join('')}</tbody>
+      </table>`
+      : '';
   const facts = s.briefing ? `<div class="book-notes">${s.briefing.facts.map((f) => `<p>${esc(f)}</p>`).join('')}</div>` : '';
   const months = s.history;
   const trend = months.length
@@ -1706,6 +1740,7 @@ function ledgerPanel(): string {
         .join('')}</tbody></table>`
     : '';
   return `<section class="ledger-book"><h3>The ledger</h3>${book}</section>
+    ${weekly ? `<section class="ledger-book"><h3>Week by week</h3>${weekly}</section>` : ''}
     ${facts ? `<section class="ledger-book"><h3>The month in numbers</h3>${facts}</section>` : ''}
     ${trend ? `<section class="ledger-book"><h3>Month by month</h3>${trend}</section>` : ''}
     ${heat ? `<section class="ledger-book"><h3>Heat</h3>${heat}</section>` : ''}`;
@@ -1725,7 +1760,7 @@ function describe(b: Building | null, p: Person | null): string {
   }
   if (b && isHome(b)) {
     const pays = b.protectedBy === 'player' ? 'Pays us protection' : b.protectedBy === 'rival' ? 'Pays Calloway protection' : 'Pays nobody';
-    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}<br>${pays}<br>Protection: ${money(b.protection)} a month<br>${heatLine(b)}`;
+    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}<br>${pays}<br>Protection: ${money(b.protection)} a week<br>${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'
@@ -1744,7 +1779,7 @@ function describe(b: Building | null, p: Person | null): string {
               : 'Independent';
     html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(streetOf(b))}<br>${who}<br>
       ${b.racket ? `Back room: ${b.racket}${b.raided ? ' (shut by a raid)' : ''}` : `Could hold a ${b.suits}`}<br>
-      ${b.owner ? '' : `Protection: ${money(b.protection)} a month<br>`}${!b.owner && b.protectedBy !== 'rival' ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
+      ${b.owner ? '' : `Protection: ${money(b.protection)} a week<br>`}${!b.owner && b.protectedBy !== 'rival' ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'
@@ -1765,7 +1800,7 @@ function start(data?: Hot['data']): void {
     restored = null;
   }
   s = restored ?? load() ?? createGame((Math.random() * 2 ** 31) | 0);
-  phase = restored && data?.phase ? data.phase : s.over ? 'over' : s.run ? 'watch' : 'paper';
+  phase = restored && data?.phase ? data.phase : s.over ? 'over' : s.run && !s.run.paused ? 'watch' : 'paper';
   if (phase === 'plans') phase = 'watch';
   if (phase === 'watch') speed = 0;
   render();

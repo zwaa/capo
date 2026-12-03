@@ -18,6 +18,7 @@ import {
   owned,
   patience,
   protectedBy,
+  WEEKS,
 } from './util';
 
 /** Months of history kept for trends. */
@@ -77,7 +78,7 @@ export function brief(s: GameState, happened: Notice[]): Briefing {
   // Doors about to go quiet: one more month without a visit and they may stop paying.
   const atRisk = new Map<string, number>();
   for (const b of protectedBy(s, 'player'))
-    if (b.uncollected > 0 && b.uncollected >= patience(s, 'player', b) - 1) atRisk.set(blockId(b), (atRisk.get(blockId(b)) ?? 0) + 1);
+    if (b.uncollected > 0 && b.uncollected >= patience(s, 'player', b) - WEEKS) atRisk.set(blockId(b), (atRisk.get(blockId(b)) ?? 0) + 1);
   for (const [id, n] of atRisk)
     advice.push({
       text: `If nobody calls on ${name(id)} this month, ${n === 1 ? 'a door there' : `${n} doors there`} could go quiet. We could put another man on collecting, or let the smaller ones go.`,
