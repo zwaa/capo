@@ -444,7 +444,7 @@ function actButton(a: BossAction, text: string, extra = ''): string {
   return `<button class="small" ${extra} data-boss='${esc(JSON.stringify(a))}' ${why ? `disabled title="${esc(why)}"` : ''}>${esc(text)}</button>`;
 }
 
-function personCard(p: Person): string {
+function personCard(p: Person, inRow = false): string {
   const m = mood(p);
   const st = statusOf(p);
   const boss = bossOf(s, 'player');
@@ -459,8 +459,12 @@ function personCard(p: Person): string {
     ${crew.map(hoodRow).join('') || `<p class="hint">${p.role === 'boss' ? 'Nobody. Take someone on from the hiring hall below.' : `Nobody yet. Move hoods across from ${esc(first(boss))}'s crew.`}</p>`}
   </div>`;
   return `<div class="lt ${p.status === 'active' ? '' : 'out'} ${p.role === 'boss' ? 'boss' : ''}">
-    <div class="lt-head"><span class="lt-name">${esc(p.name.split(' ')[0])} <q>${esc(p.nickname)}</q> ${esc(p.name.split(' ').slice(1).join(' '))}</span>
-      <span class="chip ${st ? 'warn' : m.cls}" ${p.role === 'lt' ? 'title="Loyalty is hidden. This is how they seem."' : ''}>${st || m.text}</span></div>
+    ${
+      inRow
+        ? ''
+        : `<div class="lt-head"><span class="lt-name">${esc(p.name.split(' ')[0])} <q>${esc(p.nickname)}</q> ${esc(p.name.split(' ').slice(1).join(' '))}</span>
+      <span class="chip ${st ? 'warn' : m.cls}" ${p.role === 'lt' ? 'title="Loyalty is hidden. This is how they seem."' : ''}>${st || m.text}</span></div>`
+    }
     ${p.traits.length ? `<div class="chips">${p.traits.map((t) => `<span class="chip">${TRAIT[t]}</span>`).join('')}</div>` : ''}
     <div class="stats"><span>Muscle <b>${p.muscle}</b></span><span>Brains <b>${p.brains}</b></span><span>Nerve <b>${p.nerve}</b></span><span>Charm <b>${p.charm}</b></span></div>
     ${p.role === 'lt' ? `<div class="meter"><span>Ambition</span><div><i style="width:${p.ambition}%"></i></div></div>` : ''}
@@ -569,19 +573,24 @@ function branchEditor(p: Person): string {
 function hiringHall(): string {
   const fam = s.families.player;
   const hoods = totalHoods(s, 'player');
+  // Whose crew a new hood joins: the boss's, or any lieutenant's who is free to take him.
+  const crews = members(s, 'player')
+    .filter((m) => m.status !== 'dead')
+    .map((m) => `<option value="${m.id}">${esc(m.role === 'boss' ? `${first(m)}'s crew (you)` : `${first(m)}'s crew`)}</option>`)
+    .join('');
   const hall = s.market
     .map((h) => {
       const cost = hoodCost(s, h);
       return `<div class="hood hire">
         <div class="hn"><b>${esc(hoodLabel(h))}</b><small>${statLine(h)}${h.traits.map((t) => ` · ${TRAIT[t]}`).join('')}</small><small class="bio">${esc(h.bio)}</small></div>
         <div class="hx">${xpPips(h)}</div>
-        <div class="hc"><button class="small" data-hire="${h.id}" ${fam.cash < cost ? 'disabled title="Not enough cash"' : ''}>Take on (${money(cost)})</button></div>
+        <div class="hc"><select id="hire-to-${h.id}" aria-label="Whose crew ${esc(hoodFirst(h))} joins">${crews}</select><button class="small" data-hire="${h.id}" ${fam.cash < cost ? 'disabled title="Not enough cash"' : ''}>Take on (${money(cost)})</button></div>
       </div>`;
     })
     .join('');
   return `<section>
     <h3>Looking for work</h3>
-    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. They join your own crew; move them to a lieutenant's from their row. ${hoods} on the books, ${money(WAGE)} a month each.</p>
+    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a month each.</p>
     ${hall || '<p class="hint">Nobody this month.</p>'}
   </section>`;
 }
@@ -628,9 +637,10 @@ function meetings(): string {
 
 // ---------------------------------------------------------------- the orders screen: tabs
 
-type Tab = 'desk' | 'family' | 'streets' | 'business' | 'rivals';
+type Tab = 'desk' | 'ledger' | 'family' | 'streets' | 'business' | 'rivals';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'desk', label: 'Desk' },
+  { id: 'ledger', label: 'Ledger' },
   { id: 'family', label: 'Family' },
   { id: 'streets', label: 'Streets' },
   { id: 'business', label: 'Business' },
@@ -662,7 +672,7 @@ let lessonFolded = false;
 
 /** What needs attention on a tab, as a small count (0: nothing). */
 function tabBadge(id: Tab): number {
-  if (id === 'desk') return onDesk().length;
+  if (id === 'desk') return onDesk().length + lieutenants(s, 'player').filter((l) => l.demand).length;
   if (id === 'family') {
     const ours = members(s, 'player');
     const stalled = ours.flatMap((p) => p.jobs).filter((j) => !j.done && j.stalled).length;
@@ -688,9 +698,9 @@ function renderOrders(): string {
 function tabBody(): string {
   switch (tab) {
     case 'desk':
-      return (
-        deskPanel() || '<section><h3>On your desk</h3><p class="hint">Nothing yet. The desk fills at the end of each month.</p></section>'
-      );
+      return deskPanel();
+    case 'ledger':
+      return ledgerPanel();
     case 'family': {
       const ours = members(s, 'player');
       return `${candidates()}
@@ -736,8 +746,11 @@ function personRow(p: Person, alwaysOpen: boolean): string {
   const jobs = p.jobs.filter((j) => !j.done);
   const stalled = jobs.filter((j) => j.stalled).length;
   const st = statusOf(p);
+  const seems = mood(p);
   const chips = [
-    st ? `<span class="chip warn">${esc(st)}</span>` : '',
+    st
+      ? `<span class="chip warn">${esc(st)}</span>`
+      : `<span class="chip ${seems.cls}" ${p.role === 'lt' ? 'title="Loyalty is hidden. This is how they seem."' : ''}>${esc(seems.text)}</span>`,
     stalled ? `<span class="chip warn">${stalled} stalled</span>` : '',
     p.demand ? '<span class="chip warn">Wants something</span>' : '',
     idle && !st
@@ -747,11 +760,11 @@ function personRow(p: Person, alwaysOpen: boolean): string {
   const mine = branchesOf(s, p);
   const runs = mine.length === BRANCHES.length ? 'Runs every branch' : mine.map((b) => BRANCH_SHORT[b]).join(' · ');
   const row = `<button class="lt-row" data-open="${p.id}" aria-expanded="${open}" ${alwaysOpen ? 'disabled' : ''}>
-      <span class="who-name"><b>${esc(first(p))}${p.nickname ? ` <q>${esc(p.nickname)}</q>` : ''}</b><small>${esc(runs || 'No branches')}</small></span>
+      <span class="who-name"><b>${esc(first(p))}${p.nickname ? ` <q>${esc(p.nickname)}</q>` : ''}${open ? ` ${esc(p.name.split(' ').slice(1).join(' '))}` : ''}</b><small>${esc(runs || 'No branches')}</small></span>
       <span class="busy" title="About ${busy}% of the month's hands are spoken for"><i style="width:${busy}%"></i></span>
       <span class="row-facts"><small>${jobs.length} job${jobs.length === 1 ? '' : 's'}</small>${chips}</span>
     </button>`;
-  return `<div class="person ${open ? 'open' : ''}">${row}${open ? personCard(p) : ''}</div>`;
+  return `<div class="person ${open ? 'open' : ''}">${row}${open ? personCard(p, true) : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- watch panel
@@ -841,11 +854,16 @@ function renderCard(c: Card): string {
 }
 
 function renderEdition(): string {
-  const p = s.families.player;
   const [lead, ...rest] = s.news;
-  const total = p.ledger.reduce((n, l) => n + l.amount, 0);
-  const trouble = lieutenants(s, 'player').filter((l) => l.demand);
-  const l = currentLesson(s);
+  const count = (n: number, one: string, many: string): string => (n ? `${n} ${n === 1 ? one : many}` : '');
+  const waiting = [
+    count(onDesk().length, 'telegram', 'telegrams'),
+    count(s.wire.length, 'rumour', 'rumours'),
+    count(lieutenants(s, 'player').filter((l) => l.demand).length, 'request from the family', 'requests from the family'),
+  ].filter(Boolean);
+  const onDeskLine = waiting.length
+    ? `${waiting.slice(0, -1).join(', ')}${waiting.length > 1 ? ' and ' : ''}${waiting.at(-1)} on your desk. `
+    : '';
   return `<div class="paper edition" role="dialog" aria-modal="true" aria-labelledby="ed-title">
     <div class="masthead">
       <div class="dateline"><span>Vol. XLI · No. ${s.month + 112}</span><span>Two cents</span></div>
@@ -855,23 +873,11 @@ function renderEdition(): string {
     <div class="stories">
       ${lead ? `<article class="story lead"><h2>${esc(lead.headline)}</h2><p>${esc(lead.body)}</p></article>` : ''}
       ${rest
-        .slice(0, 4)
+        .slice(0, 5)
         .map((n) => `<article class="story"><h2>${esc(n.headline)}</h2><p>${esc(n.body)}</p></article>`)
         .join('')}
     </div>
-    <div class="cols">
-      <div class="wire"><h3>The Wire</h3>${s.wire.length ? s.wire.map((w) => `<p><em>${w.confidence}</em>${esc(w.text)}</p>`).join('') : '<p>Your informants heard nothing worth repeating.</p>'}</div>
-      <div class="ledger"><h3>The Ledger</h3>${
-        p.ledger.length
-          ? p.ledger.map((x) => `<p><span>${esc(x.label)}</span><em>${x.amount ? money(x.amount) : '·'}</em></p>`).join('') +
-            `<p class="total"><span>Net</span><em>${money(total)}</em></p>`
-          : `<p>${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}.</p>`
-      }</div>
-      <div class="trouble"><h3>Trouble at home</h3>${trouble.length ? trouble.map((x) => `<p>${esc(label(x))} ${esc(x.demand!.text)}.</p>`).join('') : '<p>Nobody is asking for anything. Yet.</p>'}
-      ${l ? `<p><b>Lesson ${s.lessons.index + 1}:</b> ${esc(l.title)}. ${esc(l.goal)}.</p>` : ''}</div>
-    </div>
-    ${paperBrief()}
-    ${paperDesk()}
+    <p class="edition-foot">${onDeskLine}The ledger is made up for ${esc(monthName(Math.max(0, s.month - 1)))}.</p>
     <button class="primary go" data-act="to-work">To work</button>
   </div>`;
 }
@@ -1146,7 +1152,8 @@ document.addEventListener('click', (e) => {
   }
 
   if (d.hire) {
-    note = hireHood(s, 'player', d.hire) ?? '';
+    const to = (document.getElementById(`hire-to-${d.hire}`) as HTMLSelectElement | null)?.value;
+    note = hireHood(s, 'player', d.hire, to) ?? '';
     return render();
   }
 
@@ -1618,12 +1625,13 @@ function showNotice(i: number): void {
   render();
 }
 
-function noticeRow(n: Notice & { i: number }, controls: boolean): string {
-  return `<div class="note ${n.level}"><i aria-hidden="true">!</i><span><b>${esc(n.title)}</b><small>${esc(n.text)}</small></span>${
-    controls
-      ? `<span class="note-acts">${n.at ? `<button class="small" data-note-show="${n.i}">Show</button>` : ''}<button class="ic" data-note-hide="${n.i}" aria-label="Dismiss" title="Done with it">✕</button></span>`
-      : `<span class="note-level">${LEVEL_WORD[n.level]}</span>`
-  }</div>`;
+/** A notice as a telegram slip: who it's from, what happened, and Show and dismiss. */
+function noticeRow(n: Notice & { i: number }): string {
+  return `<div class="telegram-slip ${n.level}">
+    <div class="slip-head"><span>Telegram</span><span>${LEVEL_WORD[n.level]}</span></div>
+    <b>${esc(n.title)}</b><p>${esc(n.text)}</p>
+    <div class="slip-acts">${n.at ? `<button class="small" data-note-show="${n.i}">Show on map</button>` : ''}<button class="small" data-note-hide="${n.i}" title="Done with it">File it</button></div>
+  </div>`;
 }
 
 /** The consigliere's lines, with how sure he is. */
@@ -1636,44 +1644,71 @@ function adviceRows(): string {
     .join('')}</div>`;
 }
 
-/** In the Morning Edition: the month in numbers, and the consigliere's reading if we have one. */
-function paperBrief(): string {
-  const b = s.briefing;
-  if (!b) return '';
-  return `<div class="paper-brief"><div><h3>The month in numbers</h3>${b.facts.map((f) => `<p>${esc(f)}</p>`).join('')}</div>${
-    adviceRows() ||
-    `<div class="advice none"><h3>No consigliere</h3><p>Nobody reads these numbers for you. A consigliere would (Meetings).</p></div>`
-  }</div>`;
-}
-
-/** On the orders screen: what last month left on the desk. */
+/** The Desk tab: telegrams (the month's notices), the consigliere's note, word from the street, and demands. */
 function deskPanel(): string {
   const all = onDesk();
-  if (!s.notices.length && !s.briefing) return '';
-  const numbers = s.briefing ? `<div class="desk-facts">${s.briefing.facts.map((f) => `<p>${esc(f)}</p>`).join('')}</div>` : '';
-  if (!s.notices.length)
-    return `<section class="desk"><h3>On your desk</h3>${numbers}${adviceRows()}<p class="hint">Nothing else.</p></section>`;
   const shown = deskAll ? all : all.slice(0, DESK_SHOWN);
-  return `<section class="desk"><h3>On your desk (${all.length})</h3>${numbers}${adviceRows()}${
-    all.length
-      ? shown.map((n) => noticeRow(n, true)).join('') +
-        (all.length > DESK_SHOWN
-          ? `<button class="link" data-act="desk-all">${deskAll ? 'Show fewer' : `Show all ${all.length}`}</button>`
-          : '')
-      : '<p class="hint">All dealt with.</p>'
-  }</section>`;
+  const demands = lieutenants(s, 'player').filter((l) => l.demand);
+  const telegrams = all.length
+    ? shown.map((n) => noticeRow(n)).join('') +
+      (all.length > DESK_SHOWN
+        ? `<button class="link" data-act="desk-all">${deskAll ? 'Show fewer' : `Show all ${all.length}`}</button>`
+        : '')
+    : `<p class="hint">${s.notices.length ? 'All filed.' : 'No telegrams yet. They come at the end of each month.'}</p>`;
+  const wire = s.wire.length
+    ? s.wire.map((w) => `<p class="rumour"><em>${w.confidence}</em>${esc(w.text)}</p>`).join('')
+    : '<p class="hint">Your informants heard nothing worth repeating.</p>';
+  const home = demands.length
+    ? demands.map((l) => `<p class="rumour"><b>${esc(label(l))}</b> ${esc(l.demand!.text)}.</p>`).join('')
+    : '<p class="hint">Nobody is asking for anything. Yet.</p>';
+  return `<section class="desk"><h3>Telegrams${all.length ? ` (${all.length})` : ''}</h3>${adviceRows()}${telegrams}</section>
+    <section><h3>Word from the street</h3>${wire}</section>
+    <section><h3>Trouble at home</h3>${home}</section>`;
 }
 
-/** In the Morning Edition: the desk, briefly. */
-function paperDesk(): string {
-  if (!s.notices.length) return '';
-  const all = onDesk();
-  return `<div class="paper-desk"><h3>On your desk</h3>${all
-    .slice(0, DESK_SHOWN)
-    .map((n) => noticeRow(n, false))
-    .join(
-      '',
-    )}${all.length > DESK_SHOWN ? `<p class="more">And ${all.length - DESK_SHOWN} more, waiting when you get to work.</p>` : ''}</div>`;
+/** The Ledger tab: last month's books, the month in numbers, and the last few months side by side. */
+function ledgerPanel(): string {
+  const p = s.families.player;
+  const lines = p.ledger;
+  const ins = lines.filter((l) => l.amount > 0);
+  const outs = lines.filter((l) => l.amount < 0);
+  const notes = lines.filter((l) => !l.amount);
+  const sum = (xs: { amount: number }[]) => xs.reduce((n, x) => n + x.amount, 0);
+  const row = (l: { label: string; amount: number }) =>
+    `<tr><td>${esc(l.label)}</td><td class="num">${l.amount > 0 ? money(l.amount) : ''}</td><td class="num">${l.amount < 0 ? money(-l.amount) : ''}</td></tr>`;
+  const book = lines.length
+    ? `<table class="book">
+        <thead><tr><th>${esc(monthName(Math.max(0, s.month - 1)))}</th><th class="num">In</th><th class="num">Out</th></tr></thead>
+        <tbody>${ins.map(row).join('')}${outs.map(row).join('')}</tbody>
+        <tfoot>
+          <tr><td>Totals</td><td class="num">${money(sum(ins))}</td><td class="num">${money(-sum(outs))}</td></tr>
+          <tr class="net"><td>Net for the month</td><td class="num" colspan="2">${money(sum(lines))}</td></tr>
+          <tr><td>Cash in hand</td><td class="num" colspan="2">${money(p.cash)}</td></tr>
+        </tfoot>
+      </table>${notes.length ? `<div class="book-notes">${notes.map((l) => `<p>${esc(l.label)}</p>`).join('')}</div>` : ''}`
+    : `<p class="hint">${money(p.cash)} in an envelope, two cousins and two pistols. A rented room on ${esc(streetOf({ y: bossOf(s, 'player').homeY }))}. The books start at the end of the first month.</p>`;
+  const facts = s.briefing ? `<div class="book-notes">${s.briefing.facts.map((f) => `<p>${esc(f)}</p>`).join('')}</div>` : '';
+  const months = s.history;
+  const trend = months.length
+    ? `<table class="book">
+        <thead><tr><th>Month</th><th class="num">Net</th><th class="num">In</th><th class="num">Held</th><th class="num">HQ heat</th></tr></thead>
+        <tbody>${months
+          .map(
+            (m) =>
+              `<tr><td>${esc(monthName(m.month))}</td><td class="num">${money(m.net)}</td><td class="num">${money(m.income)}</td><td class="num">${m.holds}</td><td class="num">${m.hq}</td></tr>`,
+          )
+          .join('')}</tbody>
+      </table>`
+    : '';
+  const heat = p.heatLog.length
+    ? `<table class="book"><thead><tr><th>HQ heat</th><th class="num">Change</th></tr></thead><tbody>${p.heatLog
+        .map((l) => `<tr><td>${esc(l.label)}</td><td class="num">${signed(l.amount)}</td></tr>`)
+        .join('')}</tbody></table>`
+    : '';
+  return `<section class="ledger-book"><h3>The ledger</h3>${book}</section>
+    ${facts ? `<section class="ledger-book"><h3>The month in numbers</h3>${facts}</section>` : ''}
+    ${trend ? `<section class="ledger-book"><h3>Month by month</h3>${trend}</section>` : ''}
+    ${heat ? `<section class="ledger-book"><h3>Heat</h3>${heat}</section>` : ''}`;
 }
 
 /** Notices about a place, for its tooltip. */
