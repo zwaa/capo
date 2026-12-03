@@ -101,6 +101,11 @@ look at it in the browser (desktop and phone width) or say that you didn't.
 - **`release/X.Y.Z`**: from `develop` when a version is worth keeping (e.g. a playtest build): bump the
   version, fix only, merge into `main` (tag it) and back into `develop`.
 - **`hotfix/X.Y.Z`**: from `main` for an urgent fix to a release; merge into `main` (tag) and `develop`.
+- **Releasing from a Claude Code cloud session:** git pushes to `main`, tag pushes and branch deletions
+  are refused there, and the GitHub API refuses releases, tags and ref deletions too. What works: push
+  `release/X.Y.Z`, open a pull request into `main` with `gh api`, and (the user has said so, standing) merge
+  it yourself with `gh api -X PUT repos/zwaa/capo/pulls/<n>/merge -f merge_method=merge`. The user then
+  adds the `vX.Y.Z` tag (Releases → Draft a new release, on `main`) and deletes merged branches.
 - The pre-commit hook (`.githooks/pre-commit`) refuses commits on `main`/`develop` and runs
   `npm run check` when prototype files are staged. Don't bypass it with `--no-verify` unless asked.
   `npm install` in `prototype/` turns it on; in a fresh clone check `git config core.hooksPath` says
