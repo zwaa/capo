@@ -41,6 +41,7 @@ import {
   seenTile,
   turfAt,
   visible,
+  RIVALS,
   WARD_BLOCKS,
   wardName,
   wardOf,
@@ -64,6 +65,9 @@ const C = {
   steel: '#5f9fb8',
   theirFill: '#244d60',
   theirTurf: 'rgba(95, 159, 184, 0.18)',
+  plum: '#b48ab0',
+  plumFill: '#4a2d48',
+  plumTurf: 'rgba(180, 138, 176, 0.18)',
   ink: '#e6e1d6',
   dim: '#8d95a1',
   blood: '#c4473a',
@@ -71,7 +75,9 @@ const C = {
   hatch: 'rgba(160, 170, 185, 0.16)',
 };
 
-const famColour = (f: FamilyId) => (f === 'player' ? C.lamp : C.steel);
+const famColour = (f: FamilyId) => (f === 'player' ? C.lamp : f === 'hollis' ? C.plum : C.steel);
+const famTurf = (f: FamilyId) => (f === 'player' ? C.ourTurf : f === 'hollis' ? C.plumTurf : C.theirTurf);
+const famFill = (f: FamilyId) => (f === 'player' ? C.ourFill : f === 'hollis' ? C.plumFill : C.theirFill);
 
 export type MapMode = 'turf' | 'wealth' | 'income' | 'heat' | 'mood' | 'reach';
 
@@ -100,12 +106,12 @@ export const MAP_MODES: { id: MapMode; label: string; key: string }[] = [
   {
     id: 'mood',
     label: 'Mood',
-    key: "How each block feels about us: fear and goodwill, 30 or more counts · Close up: our numbers, and Calloway's in blue · Click a block for both, its history and our stance",
+    key: "How each block feels about us: fear and goodwill, 30 or more counts · Close up: our numbers, and the strongest rival's in its colour · Click a block for both, its history and our stance",
   },
   {
     id: 'reach',
     label: 'Reach',
-    key: "Lit: next to our turf, where sign-ups are easier and quicker · Blue: next to Calloway's · Dark and hatched: out of our sight",
+    key: "Lit: next to our turf, where sign-ups are easier and quicker · Blue or plum: next to Calloway's or Hollis's · Dark and hatched: out of our sight",
   },
 ];
 
@@ -672,7 +678,7 @@ export class WardMap {
         const f = turfAt(s, x, y);
         if (!f) continue;
         const { X, Y } = at(x, y);
-        g.fillStyle = f === 'player' ? C.ourTurf : C.theirTurf;
+        g.fillStyle = famTurf(f);
         g.fillRect(X, Y, T, T);
         g.strokeStyle = famColour(f);
         g.lineWidth = Math.max(1.5, T * 0.04);
@@ -799,14 +805,14 @@ export class WardMap {
     }
     g.restore();
 
-    // Crews out on jobs this month (Calloway's only where we can see them).
+    // Crews out on jobs this month (the rivals' only where we can see them).
     if (s.run) {
       for (const p of s.people) {
         if (p.status !== 'active') continue;
         for (const j of p.jobs) {
           if (j.done || j.stalled || !j.hoods) continue;
           if (JOBS[j.kind].ongoing && j.kind !== 'guard') continue;
-          if (p.family === 'rival' && !seenTile(s, j.x, j.y)) continue;
+          if (p.family !== 'player' && !seenTile(s, j.x, j.y)) continue;
           // The squad walks the streets in a loose file from yesterday's spot to today's; a guard paces.
           const from = this.kerbside(this.prev.get(j.id) ?? { x: j.x, y: j.y });
           const path = this.route(from, this.kerbside({ x: j.x, y: j.y }));
@@ -834,7 +840,7 @@ export class WardMap {
         for (let i = 0; i < n; i++) {
           const door = (d: number) => doors[(d + i * Math.ceil(doors.length / n)) % doors.length];
           const today = door(s.run.day);
-          if (p.family === 'rival' && !seenTile(s, today.x, today.y)) continue;
+          if (p.family !== 'player' && !seenTile(s, today.x, today.y)) continue;
           const { at, len } = this.along(this.route(this.kerbside(door(Math.max(0, s.run.day - 1))), this.kerbside(today)), k);
           const c = this.px(at);
           this.walker(c.x, c.y + T * 0.15, famColour(p.family), now / 110 + i, len > 0.05 && k < 1);
@@ -854,7 +860,7 @@ export class WardMap {
         idleHoods(s, p).forEach((h, i) => {
           const stop = (d: number) => beat[(d + i * 3) % beat.length];
           const at = stop(s.run!.day);
-          if (p.family === 'rival' && !seenTile(s, at.x, at.y)) return;
+          if (p.family !== 'player' && !seenTile(s, at.x, at.y)) return;
           const walk = this.along(this.route(this.kerbside(stop(Math.max(0, s.run!.day - 1))), this.kerbside(at)), k);
           const c = this.px({ x: walk.at.x + 0.2 - i * 0.12, y: walk.at.y });
           // Off-duty hands on the beat: a little paler than a squad on a job.
@@ -865,7 +871,7 @@ export class WardMap {
       }
     }
 
-    // People (Calloway's only where our people can see them).
+    // People (the rivals' only where our people can see them).
     const placed = new Map<string, number>();
     for (const p of s.people) {
       if (p.status !== 'active' || !visible(s, p)) continue;
@@ -937,7 +943,7 @@ export class WardMap {
     }
   }
 
-  /** Reach: lit where we're next to our own turf, blue where Calloway is, dim elsewhere. */
+  /** Reach: lit where we're next to our own turf, in a rival's colour where they are, dim elsewhere. */
   private drawReach(): void {
     const s = this.state!;
     const g = this.ctx;
@@ -949,8 +955,14 @@ export class WardMap {
         const X = this.ox + x * T;
         const Y = this.oy + y * T;
         const ours = onTurf(s, 'player', at);
-        const theirs = onTurf(s, 'rival', at);
-        g.fillStyle = ours ? 'rgba(227, 162, 59, 0.28)' : theirs ? 'rgba(95, 159, 184, 0.26)' : 'rgba(5, 7, 10, 0.45)';
+        const theirs = RIVALS.find((f) => onTurf(s, f, at));
+        g.fillStyle = ours
+          ? 'rgba(227, 162, 59, 0.28)'
+          : theirs === 'hollis'
+            ? 'rgba(180, 138, 176, 0.26)'
+            : theirs
+              ? 'rgba(95, 159, 184, 0.26)'
+              : 'rgba(5, 7, 10, 0.45)';
         g.fillRect(X, Y, T, T);
         if (ours) {
           g.strokeStyle = C.lamp;
@@ -1099,12 +1111,17 @@ export class WardMap {
       }
       g.lineWidth = 3;
       g.strokeStyle = C.night;
-      const them = moodOf(s, 'rival', id);
+      // Close up, the rival that matters most on the block: the one it feels most strongly about.
+      const rival = [...RIVALS].sort((a, c) => {
+        const m = (f: FamilyId) => moodOf(s, f, id).fear + moodOf(s, f, id).goodwill;
+        return m(c) - m(a);
+      })[0];
+      const them = moodOf(s, rival, id);
       g.font = `700 ${Math.round(T * 0.3)}px Oswald, 'Arial Narrow', sans-serif`;
       if (us.fear || us.goodwill) text(`Fear ${us.fear} · Goodwill ${us.goodwill}`, r.x + r.w / 2, r.y + r.h / 2 - T * 0.12, C.ink);
       if (them.fear || them.goodwill) {
         g.font = `700 ${Math.round(T * 0.22)}px Oswald, 'Arial Narrow', sans-serif`;
-        text(`Calloway: ${them.fear} · ${them.goodwill}`, r.x + r.w / 2, r.y + r.h / 2 + T * 0.24, C.steel);
+        text(`${s.families[rival].short}: ${them.fear} · ${them.goodwill}`, r.x + r.w / 2, r.y + r.h / 2 + T * 0.24, famColour(rival));
       }
     }
     g.restore();
@@ -1287,7 +1304,7 @@ export class WardMap {
     const m = Math.max(3, T * 0.1);
     const w = T - 2 * m;
     const f = holder(b);
-    g.fillStyle = b.owner === 'player' ? C.ourFill : b.owner === 'rival' ? C.theirFill : C.shop;
+    g.fillStyle = b.owner ? famFill(b.owner) : C.shop;
     g.fillRect(X + m, Y + m, w, w);
     // Sign board across the top, shop window across the bottom.
     g.fillStyle = b.owner ? famColour(b.owner) : C.shopSign;

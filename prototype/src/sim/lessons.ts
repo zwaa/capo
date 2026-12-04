@@ -4,7 +4,11 @@
 
 import { POOL, blankJob } from './setup';
 import type { GameState } from './types';
-import { bossOf, dist, isHome, lieutenants, members, owned, protectedBy, protectedShops, rackets } from './util';
+import { TURF_REACH, bossOf, dist, holder, isHome, lieutenants, members, owned, protectedBy, protectedShops, rackets } from './util';
+
+/** Hollis notices us once we hold this many places on his doorstep, or by this month whatever we do. */
+const HOLLIS_DOORSTEP = 3;
+const HOLLIS_BY = 3;
 
 export interface Lesson {
   id: string;
@@ -107,12 +111,30 @@ export function notice(s: GameState): void {
   else s.news.unshift(item);
 }
 
+/** Hollis keeps to himself until we're working his doorstep (or the season is half gone). */
+function hollisNotices(s: GameState): void {
+  const h = s.families.hollis;
+  if (h.notice) return;
+  const his = s.buildings.filter((b) => holder(b) === 'hollis');
+  const close = s.buildings.filter((b) => holder(b) === 'player' && his.some((x) => dist(x, b) <= TURF_REACH)).length;
+  if (close < HOLLIS_DOORSTEP && s.month < HOLLIS_BY) return;
+  h.notice = true;
+  const item = {
+    headline: 'DEACON HOLLIS "PRAYING FOR" NEWCOMERS',
+    body: `Ned Hollis of the Fourth Ward laundry told this paper he is praying for ${bossOf(s, 'player').name} and "all young men in a hurry." Two of his collectors were seen praying outside a hardware store, near the crowbars.`,
+    weight: 8,
+  };
+  if (s.run) s.run.news.push(item);
+  else s.news.unshift(item);
+}
+
 export function currentLesson(s: GameState): Lesson | null {
   return s.lessons.on ? (LESSONS[s.lessons.index] ?? null) : null;
 }
 
 /** Check progress; may finish several lessons at once. Safe to call any time. */
 export function advanceLessons(s: GameState): void {
+  hollisNotices(s);
   if (!s.lessons.on) {
     const size = owned(s, 'player').length + protectedBy(s, 'player').length;
     if (size >= 6 || s.month >= 5) notice(s);

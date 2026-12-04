@@ -1,4 +1,5 @@
-export type FamilyId = 'player' | 'rival';
+/** 'rival' is Calloway's outfit; 'hollis' is the second rival family. */
+export type FamilyId = 'player' | 'rival' | 'hollis';
 export type Racket = 'speakeasy' | 'gambling' | 'still';
 export type Posture = 'quiet' | 'firm' | 'loud';
 export type Trait = 'hothead' | 'greedy' | 'cautious' | 'ambitious' | 'oldworld' | 'loyal' | 'looselips';
@@ -167,6 +168,8 @@ export interface Line {
 export interface Family {
   id: FamilyId;
   name: string;
+  /** What people call the outfit: its boss's surname ("Calloway"). */
+  short: string;
   bossId: string;
   cash: number;
   /** Our stance on each block we hold (by block id): it nudges fear and goodwill there each month. Missing means Firm. */
@@ -191,7 +194,7 @@ export interface Family {
   grudge: boolean;
   /** Months left of real anger: after we hurt their people or took or wrecked their property. Only then do they reach for takeovers. */
   provoked: number;
-  /** Rival only: has Calloway noticed you yet? */
+  /** Rivals only: has this family noticed you yet? */
   notice: boolean;
 }
 

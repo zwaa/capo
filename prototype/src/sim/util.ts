@@ -72,7 +72,14 @@ export const CROSS_STREETS = ['Hale', 'Bishop', 'Wexford', 'Garnet', 'Sutter', '
 export const WARD_BLOCKS = 3;
 const WARD_NAMES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth'];
 
-export const other = (f: FamilyId): FamilyId => (f === 'player' ? 'rival' : 'player');
+/** Every family, the player's first; the rivals are run by the family AI. */
+export const FAMILIES: FamilyId[] = ['player', 'rival', 'hollis'];
+export const RIVALS: FamilyId[] = ['rival', 'hollis'];
+export const isRival = (f: FamilyId | null | undefined) => !!f && f !== 'player';
+/** Who a family is at odds with: we're at odds with every rival; each rival with us. The rivals keep out of each other's way, for now. */
+export const foesOf = (f: FamilyId): FamilyId[] => (f === 'player' ? RIVALS : ['player']);
+/** What our people call an outfit: its boss's surname. */
+export const outfit = (s: GameState, f: FamilyId) => s.families[f].short;
 export const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
 export const building = (s: GameState, id: string | null) => (id ? s.buildings.find((b) => b.id === id) : undefined);
@@ -577,13 +584,14 @@ export const jobsForBranch = (b: Branch) => (Object.keys(JOBS) as JobKind[]).fil
 
 /** Valid targets for a job kind, from family f's point of view. */
 export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string; label: string }[] {
-  const foe = other(f);
+  const foes = foesOf(f);
+  const theirGoodwill = (id: string) => Math.max(...foes.map((x) => moodOf(s, x, id).goodwill));
   const bl = (b: Building, extra = '') => ({ id: b.id, label: `${b.name}${extra}` });
   switch (JOBS[kind].target) {
     case 'signup':
       return s.buildings
         .filter((b) => b.owner === null && b.protectedBy !== f)
-        .map((b) => bl(b, b.protectedBy ? ` (${b.protectedBy === 'rival' ? 'Calloway' : 'Russo'} pays)` : ''));
+        .map((b) => bl(b, b.protectedBy ? ` (${outfit(s, b.protectedBy)} pays)` : ''));
     case 'block':
       return allBlocks(s)
         .map((id) => ({ id, free: blockFree(s, id) }))
@@ -594,11 +602,13 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
     case 'person':
       return people(s, f).map((x) => ({ id: x.id, label: x.label }));
     case 'wreck':
-      return s.buildings.filter((b) => b.owner === foe && b.racket).map((b) => bl(b, ` (the ${b.racket})`));
+      return s.buildings.filter((b) => !!b.owner && foes.includes(b.owner) && b.racket).map((b) => bl(b, ` (the ${b.racket})`));
     case 'buy':
-      return s.buildings.filter((b) => !isHome(b) && b.owner === null && b.protectedBy !== foe).map((b) => bl(b, ` ($${price(b, f)})`));
+      return s.buildings
+        .filter((b) => !isHome(b) && b.owner === null && !foes.includes(b.protectedBy!))
+        .map((b) => bl(b, ` ($${price(b, f)})`));
     case 'takeover':
-      return s.buildings.filter((b) => b.owner === foe).map((b) => bl(b));
+      return s.buildings.filter((b) => !!b.owner && foes.includes(b.owner)).map((b) => bl(b));
     case 'fitout':
       return s.buildings.filter((b) => b.owner === f && !b.racket).map((b) => bl(b, ` (${b.suits})`));
     case 'phone':
@@ -612,8 +622,8 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
       });
     case 'foeArea':
       return allBlocks(s)
-        .filter((id) => moodOf(s, foe, id).goodwill > 0)
-        .map((id) => ({ id, label: `${cap(blockName(s, id))} (their goodwill ${moodOf(s, foe, id).goodwill})` }));
+        .filter((id) => theirGoodwill(id) > 0)
+        .map((id) => ({ id, label: `${cap(blockName(s, id))} (their goodwill ${theirGoodwill(id)})` }));
     default:
       return [];
   }
@@ -797,16 +807,16 @@ export const about = (s: GameState, role: FigureRole): Figure | undefined => {
 export type Who = 'rival' | 'rivalHood' | 'ownLt' | 'ownHood' | 'figure' | 'owner';
 /** Everyone a family could warn, rough up or hit, by the same rules for both: the other side's people (those in sight, for us), their hoods (where their boss is in sight), the officials and the press, the owners behind the shops, and our own lieutenants and hoods. */
 export function people(s: GameState, f: FamilyId): { id: string; label: string; who: Who }[] {
-  const foe = other(f);
+  const foes = foesOf(f);
   const seen = (p: Person | undefined) => !!p && (f !== 'player' || visible(s, p));
   const out: { id: string; label: string; who: Who }[] = [];
   // The other side's people: those in sight, and those who've moved against us (we know who they are, and where they drink).
   const known = (p: Person) => seen(p) || (s.memory[`trouble:${p.id}`] ?? 0) > 0;
-  for (const p of active(s, foe)) if (known(p)) out.push({ id: p.id, label: label(p), who: 'rival' });
-  for (const h of s.hoods.filter((x) => x.family === foe && x.status === 'active'))
+  for (const p of foes.flatMap((x) => active(s, x))) if (known(p)) out.push({ id: p.id, label: label(p), who: 'rival' });
+  for (const h of s.hoods.filter((x) => foes.includes(x.family) && x.status === 'active'))
     if (seen(person(s, h.under))) out.push({ id: h.id, label: `${hoodLabel(h)} (${first(person(s, h.under)!)}'s crew)`, who: 'rivalHood' });
   for (const x of s.figures.filter((y) => y.status === 'active')) out.push({ id: `fig:${x.role}`, label: x.name, who: 'figure' });
-  for (const b of s.buildings.filter((y) => !isHome(y) && y.owner !== f && y.owner !== foe))
+  for (const b of s.buildings.filter((y) => !isHome(y) && !y.owner))
     out.push({ id: `own:${b.id}`, label: `The owner of ${b.name}`, who: 'owner' });
   for (const p of active(s, f)) if (p.role === 'lt') out.push({ id: p.id, label: `${label(p)} (ours)`, who: 'ownLt' });
   for (const h of s.hoods.filter((x) => x.family === f && x.status === 'active'))

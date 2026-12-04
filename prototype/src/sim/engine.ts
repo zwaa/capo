@@ -85,7 +85,11 @@ import {
   lieutenants,
   members,
   monthName,
-  other,
+  FAMILIES,
+  RIVALS,
+  foesOf,
+  isRival,
+  outfit,
   owned,
   person,
   price,
@@ -681,7 +685,7 @@ export function needFor(s: GameState, f: FamilyId, j: Job, p: Person): number {
       n = Math.ceil(stopsOf(protectedBy(s, f)) / 5);
       break;
     case 'signup':
-      n = building(s, j.target)?.protectedBy === other(f) ? 2 : 1;
+      n = building(s, j.target)?.protectedBy && building(s, j.target)?.protectedBy !== f ? 2 : 1;
       break;
     case 'block':
       n = 2;
@@ -816,7 +820,7 @@ export function startMonth(s: GameState): void {
     b.raided = false;
     b.refused = false;
   }
-  for (const f of ['player', 'rival'] as const) {
+  for (const f of FAMILIES) {
     s.families[f].ledger = [];
     s.families[f].weekEnds = [];
     s.families[f].heatLog = [];
@@ -838,7 +842,7 @@ export function startMonth(s: GameState): void {
     notices: [],
     warned: [],
   };
-  for (const f of ['player', 'rival'] as const) {
+  for (const f of FAMILIES) {
     allocate(s, f);
     const fam = s.families[f];
     const payer = members(s, f).find((p) => p.jobs.some((j) => j.kind === 'payoff' && !j.stalled));
@@ -996,7 +1000,7 @@ function schedule(s: GameState): void {
   }
   for (const p of s.people) if (p.plotting && p.status === 'active') add('defect', p.id, 6, 22);
   // Informants: rival moves against us get tipped off a few days early.
-  for (const r of active(s, 'rival')) {
+  for (const r of RIVALS.flatMap((f) => active(s, f))) {
     for (const j of r.jobs) {
       if (JOBS[j.kind].ongoing || j.stalled || !targetsPlayer(s, j)) continue;
       const eta = Math.ceil(dist(r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
@@ -1084,7 +1088,7 @@ export function stepDay(s: GameState): StepResult {
   }
   for (const ev of run.scheduled.filter((e) => e.day === d)) fire(s, ev);
   raids(s);
-  for (const f of ['player', 'rival'] as const) hqRaid(s, f);
+  for (const f of FAMILIES) hqRaid(s, f);
 
   for (const p of s.people) {
     if (p.status !== 'active') continue;
@@ -1217,7 +1221,7 @@ function raids(s: GameState): void {
     if (there && chance(s, has(s, b.owner, 'lawyer') ? 0.2 : 0.4)) {
       arrest(s, there);
       if (mine) arrested(s, there, b);
-      else rivalRespond(s);
+      else rivalRespond(s, b.owner);
     }
   }
 }
@@ -1581,7 +1585,7 @@ function fire(s: GameState, ev: ScheduledEvent): void {
         card(s, {
           kind: 'betrayal',
           title: `${first(p)} wants to talk`,
-          text: `${label(p)} of the Calloway Outfit is tired of Big Jim's scraps. They'll come over with their crew. Rats bite the hand that feeds them, of course.`,
+          text: `${label(p)} of ${s.families[p.family].name.replace(/^The /, 'the ')} is tired of ${first(bossOf(s, p.family))}'s scraps. They'll come over with their crew. Rats bite the hand that feeds them, of course.`,
           options: [
             { id: 'accept', label: 'Welcome them in', hint: 'Gain the lieutenant and their crew' },
             { id: 'refuse', label: 'Send them back', hint: 'Nothing changes' },
@@ -1597,7 +1601,8 @@ function fire(s: GameState, ev: ScheduledEvent): void {
 
 function defect(s: GameState, p: Person): void {
   const from = p.family;
-  const to = other(from);
+  // Ours go over to the nearest rival; theirs come to us.
+  const to = from === 'player' ? [...RIVALS].sort((a, b) => dist(bossOf(s, a), p) - dist(bossOf(s, b), p))[0] : 'player';
   // Shops pay whoever collects: a defecting collector takes half of them.
   const collects = p.jobs.some((j) => j.kind === 'collect' && j.hoods);
   const shops = collects ? protectedBy(s, from).filter((_, i) => i % 2 === 0) : [];
@@ -1630,7 +1635,7 @@ function defect(s: GameState, p: Person): void {
     emergency(
       s,
       `${first(p)} has betrayed you`,
-      `${label(p)} walked out to the Calloway Outfit${who.length ? ` with ${who.join(', ')}` : ''}${what}. Their branches are back on your desk.`,
+      `${label(p)} walked out to ${s.families[to].name.replace(/^The /, 'the ')}${who.length ? ` with ${who.join(', ')}` : ''}${what}. Their branches are back on your desk.`,
       p,
     );
     for (const m of lieutenants(s, 'player')) m.loyalty = Math.max(0, m.loyalty - 5);
@@ -1704,20 +1709,23 @@ function complete(s: GameState, p: Person, j: Job): void {
       addHeat(s, f, 4, `Windows broken on ${blockName(s, id)}`, blockCentre(s, id));
       seasoned(s, j);
       log(s, `${squadNames(s, j) || name} put the fear into ${blockName(s, id)}.`, f);
-      if (f === 'rival' && blockBuildings(s, id).some((b) => holder(b) === 'player'))
+      if (isRival(f) && blockBuildings(s, id).some((b) => holder(b) === 'player'))
         notice(
           s,
           'rival',
           'warn',
-          `Calloway's men broke windows on ${blockName(s, id)}`,
-          `The block fears him more now (fear ${moodOf(s, 'rival', id).fear}).`,
+          `${outfit(s, f)}'s men broke windows on ${blockName(s, id)}`,
+          `The block fears him more now (fear ${moodOf(s, f, id).fear}).`,
           blockCentre(s, id),
         );
       return;
     }
     case 'badmouth': {
       const id = j.target!;
-      const foe = other(f);
+      // The talk is about whoever we're at odds with on that block: the one holding the most there.
+      const foe = [...foesOf(f)].sort(
+        (a, c) => blockBuildings(s, id).filter((x) => holder(x) === c).length - blockBuildings(s, id).filter((x) => holder(x) === a).length,
+      )[0];
       addMood(s, foe, id, 'goodwill', -BADMOUTH, `Talk going round about ${s.families[foe].name}`);
       seasoned(s, j);
       log(s, `${squadNames(s, j) || name} spread some talk about ${s.families[foe].name} on ${blockName(s, id)}.`, f);
@@ -1727,7 +1735,7 @@ function complete(s: GameState, p: Person, j: Job): void {
           'rival',
           'warn',
           `Talk going round about us on ${blockName(s, id)}`,
-          `Calloway's people are souring our name there. Our goodwill is down to ${moodOf(s, 'player', id).goodwill}.`,
+          `${outfit(s, f)}'s people are souring our name there. Our goodwill is down to ${moodOf(s, 'player', id).goodwill}.`,
           blockCentre(s, id),
         );
       return;
@@ -1790,7 +1798,7 @@ function complete(s: GameState, p: Person, j: Job): void {
       return strike(s, p, j);
     case 'wreck':
     case 'takeover':
-      if (b && b.owner === other(f)) return fightFor(s, p, j, b);
+      if (b && b.owner && b.owner !== f) return fightFor(s, p, j, b);
       return;
     default:
       return;
@@ -1853,8 +1861,8 @@ function signUp(s: GameState, b: Building, p: Person, posture: Posture, j?: Job)
   else addMood(s, f, b, 'fear', Math.ceil((posture === 'loud' ? 4 : 2) * k), `${b.name} signed up (${posture})`);
   if (posture === 'loud') addMood(s, f, b, 'goodwill', -Math.ceil(2 * k), `${b.name} signed up (loud)`);
   log(s, `${(j && squadNames(s, j)) || first(p)} signed up ${b.name}. It pays $${b.protection} a week.`, f);
-  if (f === 'rival' && !isHome(b) && onTurf(s, 'player', b, b.id))
-    notice(s, 'rival', 'info', `Calloway signed up ${b.name}`, 'It is right next to our turf.', b);
+  if (isRival(f) && !isHome(b) && onTurf(s, 'player', b, b.id))
+    notice(s, 'rival', 'info', `${outfit(s, f)} signed up ${b.name}`, 'It is right next to our turf.', b);
   allocate(s, f);
   advanceLessons(s);
 }
@@ -1883,9 +1891,13 @@ function guardsAt(s: GameState, b: Building): { p: Person; j: Job }[] {
 
 const onlyHoods = (s: GameState, ids: string[]) => ids.filter((id) => hood(s, id));
 
+/** Who's on the other side of a fight: whoever holds the place, or the target's own family. */
+const defenderOf = (s: GameState, af: FamilyId, target: Building | Person | undefined): FamilyId =>
+  (target && ('front' in target ? (target.owner ?? target.protectedBy) : target.family)) || foesOf(af)[0];
+
 function fightFor(s: GameState, att: Person, j: Job, target: Building | Person): void {
   const af = att.family;
-  const df = other(af);
+  const df = defenderOf(s, af, target);
   const isBuilding = 'front' in target;
   let D: number;
   let defenders: Person[] = [];
@@ -1919,6 +1931,7 @@ function fightFor(s: GameState, att: Person, j: Job, target: Building | Person):
     posture: j.posture,
     kind: j.kind,
     hoods: j.hoods,
+    df,
   };
   const playerInvolved =
     af === 'player' || (isBuilding ? target.owner === 'player' || target.protectedBy === 'player' : target.family === 'player');
@@ -2014,10 +2027,11 @@ const PAPERS_SHARE = 3;
 function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
   const att = person(s, String(ctx.att))!;
   const af = att.family;
-  const df = other(af);
   const job = att.jobs.find((x) => x.id === ctx.job);
   const b = building(s, String(ctx.target));
   const target = b ? null : person(s, String(ctx.target))!;
+  // Read before the fight changes hands: the defenders' family.
+  const df = (ctx.df as FamilyId) || defenderOf(s, af, b ?? target ?? undefined);
   const defs = String(ctx.defs)
     .split(',')
     .filter(Boolean)
@@ -2107,7 +2121,7 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
             s,
             'rival',
             'alarm',
-            `Calloway wrecked ${b.name}`,
+            `${outfit(s, af)} wrecked ${b.name}`,
             `His crew smashed the ${b.racket}. The building is still ours; the back room is empty.`,
             b,
           );
@@ -2116,12 +2130,14 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
         b.owner = af;
         b.protectedBy = null;
         log(s, `${first(att)} took ${b.name} from ${s.families[df].name}.`, af);
-        if (df === 'player') notice(s, 'rival', 'alarm', `Calloway took ${b.name}`, 'He took the building by force. It is his now.', b);
+        if (df === 'player')
+          notice(s, 'rival', 'alarm', `${outfit(s, af)} took ${b.name}`, 'He took the building by force. It is his now.', b);
       } else {
         b.protectedBy = af;
         b.uncollected = 0;
         log(s, `${first(att)} muscled in on ${b.name}. It pays us now.`, af);
-        if (df === 'player') notice(s, 'rival', 'alarm', `Calloway took ${b.name}`, 'His men muscled in. It pays Calloway now.', b);
+        if (df === 'player')
+          notice(s, 'rival', 'alarm', `${outfit(s, af)} took ${b.name}`, `His men muscled in. It pays ${outfit(s, af)} now.`, b);
       }
     } else log(s, `${first(att)} was driven off from ${b.name}.`, af);
   } else if (target) {
@@ -2146,8 +2162,7 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
   );
   for (const x of fates) log(s, `${x.text.replace(/ \(/, ': ').replace(/\)$/, '')}.`, x.h.family);
 
-  allocate(s, 'player');
-  allocate(s, 'rival');
+  for (const f of FAMILIES) allocate(s, f);
 
   const ours = hurt.filter((l) => l.family === 'player');
   const ourHoods = fates.filter((x) => x.h.family === 'player');
@@ -2166,13 +2181,15 @@ function resolveFight(s: GameState, ctx: FightCtx, mod: number): void {
   }
   if (hurt.some((l) => l.family === 'player' && l.status === 'dead') || ourHoods.some((x) => x.h.status === 'dead'))
     s.families.player.grudge = true;
-  const theyBled = hurt.some((l) => l.family === 'rival') || fates.some((x) => x.h.family === 'rival');
-  if (theyBled || (b && win && df === 'rival')) {
-    if (hurt.some((l) => l.family === 'rival' && l.status === 'dead') || fates.some((x) => x.h.family === 'rival' && x.h.status === 'dead'))
-      s.families.rival.grudge = true;
-    s.families.rival.notice = true;
-    s.families.rival.provoked = Math.max(s.families.rival.provoked, PROVOKED_MONTHS);
-    rivalRespond(s, b ?? undefined);
+  // Every rival that bled or lost the place turns on us.
+  for (const r of RIVALS) {
+    const theyBled = hurt.some((l) => l.family === r) || fates.some((x) => x.h.family === r);
+    if (!theyBled && !(b && win && df === r)) continue;
+    if (hurt.some((l) => l.family === r && l.status === 'dead') || fates.some((x) => x.h.family === r && x.h.status === 'dead'))
+      s.families[r].grudge = true;
+    s.families[r].notice = true;
+    s.families[r].provoked = Math.max(s.families[r].provoked, PROVOKED_MONTHS);
+    rivalRespond(s, r, b ?? undefined);
   }
 }
 
@@ -2257,22 +2274,29 @@ function lean(s: GameState, p: Person, j: Job, b: Building): void {
     seasoned(s, j, squadStat(s, j, 'charm') >= squadStat(s, j, 'muscle') ? 'charm' : 'muscle');
     log(s, `${b.name} now pays ${s.families[f].name}, not ${s.families[df].name}. ${who} made the case.`, null);
     if (df === 'player') {
-      notice(s, 'rival', 'alarm', `Calloway took ${b.name}`, `${who} leaned on the owner and he switched. It pays Calloway now.`, b);
+      notice(
+        s,
+        'rival',
+        'alarm',
+        `${outfit(s, f)} took ${b.name}`,
+        `${who} leaned on the owner and he switched. It pays ${outfit(s, f)} now.`,
+        b,
+      );
       remember(s, `trouble:${p.id}`);
     }
     // Taking his paying customers adds up: one is a grumble, a few close together and he reaches for worse.
-    if (f === 'player') s.families.rival.provoked = Math.min(PROVOKED_MAX, s.families.rival.provoked + 1);
+    if (f === 'player') s.families[df].provoked = Math.min(PROVOKED_MAX, s.families[df].provoked + 1);
     allocate(s, f);
     allocate(s, df);
     advanceLessons(s);
   } else {
     log(s, `The owner of ${b.name} is more afraid of ${s.families[df].name} than of ${who}. For now.`, null);
     if (df === 'player') {
-      notice(s, 'rival', 'warn', `Calloway leaned on ${b.name}`, 'The owner stuck with us this time.', b);
+      notice(s, 'rival', 'warn', `${outfit(s, f)} leaned on ${b.name}`, 'The owner stuck with us this time.', b);
       remember(s, `trouble:${p.id}`);
     }
   }
-  if (f === 'player') s.families.rival.notice = true;
+  if (f === 'player') s.families[df].notice = true;
 }
 
 function shuffleCopy<T>(s: GameState, xs: T[]): T[] {
@@ -2313,7 +2337,7 @@ function tipoff(s: GameState, r: Person, j: Job): void {
   const how = helper ? reach(s, helper.id) : null;
   card(s, {
     kind: 'tipoff',
-    title: `Calloway is coming for ${b ? b.name : target ? first(target) : 'us'}`,
+    title: `${outfit(s, r.family)} is coming for ${b ? b.name : target ? first(target) : 'us'}`,
     text: `${pick(s, ['A bartender on', 'A shoeshine boy on', 'The newsstand man on'])} ${streetOf(r)} says ${label(r)} is ${lowerFirst(jobTitle(s, j))}, maybe in three days. [Likely]`,
     options: [
       {
@@ -2547,7 +2571,7 @@ function strike(s: GameState, p: Person, j: Job): void {
         addMood(s, f, b, 'fear', 15, `${name} killed`, 'block');
         addMood(s, f, b, 'goodwill', -15, `${name} killed`, 'block');
         delete s.memory[`grudge:${b.id}`];
-        if (b.protectedBy === other(f)) b.protectedBy = null;
+        if (b.protectedBy && b.protectedBy !== f) b.protectedBy = null;
         story(
           s,
           `SHOPKEEPER FOUND IN RIVER`,
@@ -2559,8 +2583,7 @@ function strike(s: GameState, p: Person, j: Job): void {
       break;
     }
   }
-  allocate(s, 'player');
-  allocate(s, 'rival');
+  for (const f of FAMILIES) allocate(s, f);
 }
 
 /** Heat on every block a family does business on: the police closing ranks. */
@@ -2571,7 +2594,7 @@ function closeRanks(s: GameState, f: FamilyId, n: number, why: string): void {
 /** Touching the police or the press: they remember, and the whole force (or the whole paper) reacts. */
 function strikeFigure(s: GameState, f: FamilyId, x: Figure, level: number): void {
   const role = x.role;
-  const by = f === 'player' ? 'our people' : "Calloway's people";
+  const by = f === 'player' ? 'our people' : `${outfit(s, f)}'s people`;
   if (level === 1) {
     if (role === 'patrolman' || role === 'beatcop') {
       s.memory[`${role}.quiet`] = s.month + 2;
@@ -2685,7 +2708,7 @@ function grudges(s: GameState): Building[] {
 /** Shops near us in money trouble: the ones a buy-out offer can come from. */
 function squeezed(s: GameState): Building[] {
   return s.buildings.filter(
-    (b) => !isHome(b) && !b.owner && b.protectedBy !== 'rival' && (b.protectedBy === 'player' || onTurf(s, 'player', b, b.id)),
+    (b) => !isHome(b) && !b.owner && !isRival(b.protectedBy) && (b.protectedBy === 'player' || onTurf(s, 'player', b, b.id)),
   );
 }
 /** Calloway's people who might sell him out: the disloyal and the loose-lipped. */
@@ -2708,7 +2731,7 @@ function contestedBlock(s: GameState): string | null {
 }
 /** Leaning on or attacking the other side on a truce block breaks the truce: that's war. */
 function breakTruce(s: GameState, f: FamilyId, at: { x: number; y: number }): void {
-  if (!s.truce || blockId(at) !== s.truce.block) return;
+  if (!s.truce || blockId(at) !== s.truce.block || f === 'hollis') return;
   const block = s.truce.block;
   s.truce = null;
   if (f === 'player') {
@@ -2802,11 +2825,11 @@ export function changePlans(s: GameState, drafts: Record<string, Job[]>): void {
   advanceLessons(s);
 }
 
-/** The rival's own Change of Plans: send someone to retake or retaliate. */
-function rivalRespond(s: GameState, b?: Building): void {
+/** A rival's own Change of Plans: send someone to retake or retaliate. (The rivals share two a month.) */
+function rivalRespond(s: GameState, f: FamilyId, b?: Building): void {
   const run = s.run;
-  if (!run || run.rivalChangesLeft <= 0 || !s.families.rival.notice) return;
-  const cands = active(s, 'rival')
+  if (!run || run.rivalChangesLeft <= 0 || !s.families[f].notice) return;
+  const cands = active(s, f)
     .filter((p) => crewSize(s, p) >= 2)
     .map((p) => ({ p, r: reach(s, p.id) }))
     .filter((c) => c.r.kind !== 'unavailable')
@@ -2846,15 +2869,15 @@ function endWeek(s: GameState): void {
   const run = s.run!;
   run.weeksDone = run.day / WEEK;
   run.paused = true;
-  for (const f of ['player', 'rival'] as const) settleWeek(s, f);
+  for (const f of FAMILIES) settleWeek(s, f);
   for (const p of s.people) p.jobs = p.jobs.filter((j) => !j.done);
-  planFamily(s, 'rival');
+  for (const f of RIVALS) planFamily(s, f);
   wire(s);
   s.notices = desk(s, run.notices);
   edition(s);
   run.notices = [];
   run.news = [];
-  for (const f of ['player', 'rival'] as const) allocate(s, f);
+  for (const f of FAMILIES) allocate(s, f);
   advanceLessons(s);
 }
 
@@ -2872,7 +2895,7 @@ export function startWeek(s: GameState): void {
         j.y = p.y;
       }
     }
-  for (const f of ['player', 'rival'] as const) allocate(s, f);
+  for (const f of FAMILIES) allocate(s, f);
 }
 
 // ---------------------------------------------------------------- answering cards
@@ -2953,7 +2976,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
         addHeat(s, 'player', 15, 'Ambush in an alley', b ?? undefined);
         const tail = pick(
           s,
-          s.hoods.filter((x) => x.family === 'rival' && x.status === 'active'),
+          s.hoods.filter((x) => isRival(x.family) && x.status === 'active'),
         );
         if (tail) tail.status = 'dead';
         const boss = tail && person(s, tail.under);
@@ -3245,7 +3268,7 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
 export function endMonth(s: GameState): void {
   const run = s.run;
   if (!run || run.queue.length || run.day < DAYS) return;
-  for (const f of ['player', 'rival'] as const) {
+  for (const f of FAMILIES) {
     settleWeek(s, f);
     settleMonth(s, f);
   }
@@ -3283,7 +3306,7 @@ export function endMonth(s: GameState): void {
     p.x = p.homeX;
     p.y = p.homeY;
   }
-  planFamily(s, 'rival');
+  for (const f of RIVALS) planFamily(s, f);
   wire(s);
   s.notices = desk(s, run.notices);
   s.briefing = brief(s, run.notices);
@@ -3292,7 +3315,7 @@ export function endMonth(s: GameState): void {
   checkOver(s);
   s.month++;
   if (s.truce && s.month >= s.truce.until) s.truce = null;
-  for (const f of ['player', 'rival'] as const) {
+  for (const f of FAMILIES) {
     const fam = s.families[f];
     fam.actions = Math.max(0, 2 + (lieutenants(s, f).length >= 3 ? 1 : 0) - fam.actionDebt);
     fam.actionDebt = 0;
@@ -3546,7 +3569,7 @@ export function desk(s: GameState, happened: Notice[]): Notice[] {
 
 /** Month end for fear and goodwill: stances on our blocks, then fear fades, goodwill fades and heat sours it. */
 export function settleMood(s: GameState): void {
-  for (const f of ['player', 'rival'] as const) {
+  for (const f of FAMILIES) {
     const fam = s.families[f];
     for (const [id, stance] of Object.entries(fam.stances)) {
       const held = blockBuildings(s, id).filter((b) => holder(b) === f).length;
@@ -3567,7 +3590,7 @@ export function settleMood(s: GameState): void {
   }
   for (const id of allBlocks(s)) {
     const sour = Math.floor((s.blockHeat[id] ?? 0) / HEAT_SOURS);
-    for (const f of ['player', 'rival'] as const) {
+    for (const f of FAMILIES) {
       // On a block we hold, the Firm stance (the default) keeps fear where it is; anywhere else it fades without reminders.
       const firm = blockBuildings(s, id).some((b) => holder(b) === f) && !s.families[f].stances[id];
       if (!firm) addMood(s, f, id, 'fear', -FEAR_FADE, 'Memories fade', 'block');
@@ -3604,7 +3627,7 @@ function people(s: GameState): void {
     if (p.demand) {
       p.demand.age++;
       p.loyalty = Math.max(0, p.loyalty - Math.round(8 * soft));
-      if (p.family === 'rival' && chance(s, 0.5)) {
+      if (isRival(p.family) && chance(s, 0.5)) {
         if (p.demand.kind === 'raise') p.cut += p.demand.amount;
         p.loyalty += 15;
         p.demand = null;
@@ -3631,13 +3654,13 @@ function people(s: GameState): void {
 
 function wire(s: GameState): void {
   const w: GameState['wire'] = [];
-  if (s.families.rival.notice) {
-    for (const r of active(s, 'rival')) {
+  for (const f of RIVALS.filter((x) => s.families[x].notice)) {
+    for (const r of active(s, f)) {
       for (const j of r.jobs) {
         if (JOBS[j.kind].ongoing || !targetsPlayer(s, j)) continue;
         if (!chance(s, 0.45 + (r.traits.includes('looselips') ? 0.3 : 0))) continue;
         const b = building(s, j.target);
-        if (b && chance(s, 0.5)) w.push({ confidence: 'Rumour', text: `Calloway's people are looking at shops on ${streetOf(b)}.` });
+        if (b && chance(s, 0.5)) w.push({ confidence: 'Rumour', text: `${outfit(s, f)}'s people are looking at shops on ${streetOf(b)}.` });
         else w.push({ confidence: 'Likely', text: `${label(r)} is planning: ${lowerFirst(jobTitle(s, j))}.` });
       }
     }
@@ -3645,14 +3668,20 @@ function wire(s: GameState): void {
   for (const l of lieutenants(s, 'player')) {
     if (l.status !== 'active') continue;
     if (l.plotting && chance(s, 0.75))
-      w.push({ confidence: 'Likely', text: `${first(l)} was seen having coffee with Calloway's people. Twice.` });
+      w.push({
+        confidence: 'Likely',
+        text: `${first(l)} was seen having coffee with ${pick(
+          s,
+          RIVALS.map((x) => outfit(s, x)),
+        )}'s people. Twice.`,
+      });
     else if (l.loyalty < 45 && chance(s, 0.5))
       w.push({ confidence: 'Rumour', text: `${first(l)} has been complaining about the boss to the crew.` });
     if (l.traits.includes('greedy') && chance(s, 0.3))
       w.push({ confidence: 'Rumour', text: `${first(l)} turned up in a new Packard. On what we pay?` });
   }
-  const rp = active(s, 'rival').find((l) => l.plotting);
-  if (rp && chance(s, 0.6)) w.push({ confidence: 'Rumour', text: `${first(rp)} isn't happy over at Calloway's.` });
+  const rp = RIVALS.flatMap((f) => active(s, f)).find((l) => l.plotting);
+  if (rp && chance(s, 0.6)) w.push({ confidence: 'Rumour', text: `${first(rp)} isn't happy over at ${outfit(s, rp.family)}'s.` });
   s.wire = w;
 }
 
@@ -3669,12 +3698,12 @@ export function score(s: GameState, f: FamilyId): number {
 function checkOver(s: GameState): void {
   const p = s.families.player;
   const when = monthName(s.month);
-  const rivalLeft = owned(s, 'rival').length + protectedBy(s, 'rival').length;
+  const rivalLeft = RIVALS.reduce((n, f) => n + owned(s, f).length + protectedBy(s, f).length, 0);
   if (rivalLeft === 0) {
     s.over = {
       result: 'win',
-      headline: 'CALLOWAY OUTFIT FINISHED',
-      text: `By ${when} the Calloway Outfit had nothing left in the ward. Big Jim was last seen boarding a train to Florida. The ward belongs to ${bossOf(s, 'player').name}.`,
+      headline: 'RIVAL OUTFITS FINISHED',
+      text: `By ${when} neither Calloway nor Hollis had anything left in the city. Big Jim was last seen boarding a train to Florida. The city belongs to ${bossOf(s, 'player').name}.`,
     };
   } else if (p.cash < -1000) {
     s.over = {
@@ -3685,7 +3714,7 @@ function checkOver(s: GameState): void {
   } else if (s.month >= s.lastMonth) {
     // The first six months are about becoming a family: judged on what you built.
     const us = score(s, 'player');
-    const tally = `${owned(s, 'player').length} buildings, ${rackets(s, 'player').length} rackets and ${protectedShops(s, 'player').length} shops and ${protectedHomes(s, 'player').length} homes paying protection (Calloway: ${owned(s, 'rival').length}, ${rackets(s, 'rival').length}, ${protectedShops(s, 'rival').length} and ${protectedHomes(s, 'rival').length})`;
+    const tally = `${owned(s, 'player').length} buildings, ${rackets(s, 'player').length} rackets and ${protectedShops(s, 'player').length} shops and ${protectedHomes(s, 'player').length} homes paying protection (${RIVALS.map((f) => `${outfit(s, f)}: ${owned(s, f).length}, ${rackets(s, f).length}, ${protectedShops(s, f).length} and ${protectedHomes(s, f).length}`).join('; ')})`;
     s.over =
       us >= WIN_SCORE
         ? {
@@ -3707,12 +3736,12 @@ function checkOver(s: GameState): void {
   }
 }
 
-export const WIN_SCORE = 15500;
-export const DRAW_SCORE = 13500;
+export const WIN_SCORE = 15400;
+export const DRAW_SCORE = 13250;
 
 // ---------------------------------------------------------------- new game
 
-/** Calloway's standing on his own blocks at the start. */
+/** A rival's standing on its own blocks at the start. */
 const RIVAL_FEAR = 30;
 const RIVAL_GOODWILL = 20;
 
@@ -3720,11 +3749,14 @@ export function createGame(seed: number, boss?: string, lessons = true): GameSta
   const s = newGame(seed, boss);
   s.lessons.on = lessons;
   // Calloway's blocks have been his for years: they know him, and some of them even like him.
-  for (const id of allBlocks(s))
-    if (blockBuildings(s, id).some((b) => holder(b) === 'rival'))
-      for (const b of blockBuildings(s, id)) b.feel.rival = { fear: RIVAL_FEAR, goodwill: RIVAL_GOODWILL };
-  planFamily(s, 'rival');
-  allocate(s, 'rival');
+  for (const f of RIVALS)
+    for (const id of allBlocks(s))
+      if (blockBuildings(s, id).some((b) => holder(b) === f))
+        for (const b of blockBuildings(s, id)) b.feel[f] = { fear: RIVAL_FEAR, goodwill: RIVAL_GOODWILL };
+  for (const f of RIVALS) {
+    planFamily(s, f);
+    allocate(s, f);
+  }
   allocate(s, 'player');
   advanceLessons(s);
   // The first lesson seeds the boss's opening jobs: give them their squads.
