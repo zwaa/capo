@@ -506,7 +506,9 @@ describe('fear and goodwill', () => {
   });
   it('stances: generous costs money and builds goodwill; iron fist builds fear and heat; firm holds fear', () => {
     const s = createGame(14);
-    const [a, b, c] = s.buildings.filter((x) => !x.owner && !x.protectedBy && x.x < 4);
+    const freeHere = (x: { owner: unknown; protectedBy: unknown }) => !x.owner && !x.protectedBy;
+    const first = s.buildings.find((x) => freeHere(x) && x.x < 4)!;
+    const [a, b, c] = s.buildings.filter((x) => freeHere(x) && blockId(x) === blockId(first));
     const blocks = [...new Set([a, b, c].map((x) => blockId(x)))];
     expect(blocks.length).toBe(1);
     const id = blocks[0];

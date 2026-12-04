@@ -54,6 +54,8 @@ import {
   WEEK,
   WEEKS,
   weekName,
+  wardName,
+  wardOf,
   weekDate,
   weekNo,
   atOrders,
@@ -115,7 +117,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v16';
+const SAVE_KEY = 'capo-slice-v17';
 /** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
 const SPEEDS = [0, 6000, 2000, 700];
 
@@ -146,10 +148,15 @@ app.innerHTML = `
   <div id="overlay"></div>
   <div class="main">
     <div class="mapwrap">
-      <canvas id="map" aria-label="Map of the ward"></canvas>
+      <canvas id="map" aria-label="Map of the city: drag to move, scroll or pinch to zoom"></canvas>
       <div class="tip" id="tip" hidden></div>
       <div class="pick" id="pick" role="dialog" aria-label="Orders for this spot" hidden></div>
       <div class="modes" id="modes" role="group" aria-label="Map mode"></div>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button data-zoom="in" title="Zoom in (or scroll, or pinch)" aria-label="Zoom in">+</button>
+        <button data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
+        <button data-zoom="fit" title="The whole city">City</button>
+      </div>
       <div class="legend">
         <span><i style="background:#e3a23b"></i>Russo</span>
         <span><i style="background:#5f9fb8"></i>Calloway</span>
@@ -1166,6 +1173,12 @@ document.addEventListener('click', (e) => {
     return render();
   }
 
+  if (d.zoom) {
+    if (d.zoom === 'fit') map.zoomFit();
+    else map.zoomAt(d.zoom === 'in' ? 1.5 : 1 / 1.5);
+    return;
+  }
+
   if (d.hire) {
     const to = (document.getElementById(`hire-to-${d.hire}`) as HTMLSelectElement | null)?.value;
     note = hireHood(s, 'player', d.hire, to) ?? '';
@@ -1761,7 +1774,7 @@ function describe(b: Building | null, p: Person | null): string {
   }
   if (b && isHome(b)) {
     const pays = b.protectedBy === 'player' ? 'Pays us protection' : b.protectedBy === 'rival' ? 'Pays Calloway protection' : 'Pays nobody';
-    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}<br>${pays}<br>Protection: ${money(b.protection)} a week<br>${heatLine(b)}`;
+    html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}, ${esc(wardName(wardOf(s, b)))}<br>${pays}<br>Protection: ${money(b.protection)} a week<br>${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'

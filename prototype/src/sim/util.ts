@@ -66,6 +66,11 @@ export const STREET_NAMES = [
   'Tallow Lane',
   'Dock Road',
 ];
+/** The cross streets, by block column, west to east: a block is "Canal Street at Hale". */
+export const CROSS_STREETS = ['Hale', 'Bishop', 'Wexford', 'Garnet', 'Sutter', 'Pike', 'Quarry', 'Lowell'];
+/** A ward is this many blocks a side; the city is a few wards. */
+export const WARD_BLOCKS = 3;
+const WARD_NAMES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth'];
 
 export const other = (f: FamilyId): FamilyId => (f === 'player' ? 'rival' : 'player');
 export const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -124,7 +129,6 @@ export function idleHoods(s: GameState, p: Person): Hood[] {
 
 export const BLOCK_W = 4;
 export const BLOCK_H = 3;
-const BLOCK_SIDE = ['west', 'middle', 'east'];
 export const blockId = (at: { x: number; y: number }) => `blk${Math.floor(at.x / BLOCK_W)}-${Math.floor(at.y / BLOCK_H)}`;
 export const isBlockId = (id: string | null): id is string => !!id && /^blk\d+-\d+$/.test(id);
 export function blockXY(id: string): { bx: number; by: number } {
@@ -135,10 +139,14 @@ export function blockXY(id: string): { bx: number; by: number } {
 export const blockBuildings = (s: GameState, id: string) => s.buildings.filter((b) => blockId(b) === id);
 export function blockName(s: GameState, id: string): string {
   const { bx, by } = blockXY(id);
-  const cols = Math.ceil(s.width / BLOCK_W);
-  const side = cols === 3 ? BLOCK_SIDE[bx] : `no. ${bx + 1}`;
-  return `the ${STREET_NAMES[(by * BLOCK_H + 1) % STREET_NAMES.length]} block (${side})`;
+  return `the ${STREET_NAMES[by % STREET_NAMES.length]} block at ${CROSS_STREETS[bx % CROSS_STREETS.length]}`;
 }
+/** Which ward a place or tile is in, by number (0 is the First Ward, counting across then down). */
+export function wardOf(s: GameState, at: { x: number; y: number }): number {
+  const across = Math.ceil(Math.ceil(s.width / BLOCK_W) / WARD_BLOCKS);
+  return Math.floor(Math.floor(at.y / BLOCK_H) / WARD_BLOCKS) * across + Math.floor(Math.floor(at.x / BLOCK_W) / WARD_BLOCKS);
+}
+export const wardName = (n: number) => `the ${WARD_NAMES[n] ?? `${n + 1}th`} Ward`;
 /** The middle of a block's lots, for drawing and travel. */
 export function blockCentre(s: GameState, id: string): { x: number; y: number } {
   const bs = blockBuildings(s, id);

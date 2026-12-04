@@ -1,10 +1,15 @@
 import { chance, int, pick, shuffle } from './rng';
 import type { RngHolder } from './rng';
 import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Posture, Racket, Trait } from './types';
-import { BRANCHES, LIKED_MOOD, LT_CUT, STREET_NAMES, allBlocks, dist, moodOf } from './util';
+import { BLOCK_H, BLOCK_W, BRANCHES, LIKED_MOOD, LT_CUT, STREET_NAMES, WARD_BLOCKS, allBlocks, dist, moodOf } from './util';
 
-export const WIDTH = 12;
-export const HEIGHT = 8;
+/** Four wards, two by two, each three blocks a side: roads every 4 tiles across and every 3 down. */
+export const WIDTH = 24;
+export const HEIGHT = 18;
+/** Shops are this share of the lots; the rest are homes. */
+const SHOP_SHARE = 0.4;
+/** Calloway's established outfit: shops and homes paying him around his HQ at the start. */
+const RIVAL_SHOPS = 10;
 
 export const STREETS = STREET_NAMES;
 
@@ -319,7 +324,7 @@ export function notableHood(i: number, id: string, family: FamilyId, under: stri
 }
 
 export const isLot = (x: number, y: number) => x % 4 !== 0 && y % 3 !== 0;
-export const streetOf = (b: { y: number }) => STREETS[b.y % STREETS.length];
+export const streetOf = (b: { y: number }) => STREETS[Math.floor(b.y / BLOCK_H) % STREETS.length];
 
 export function blankJob(id: string, kind: JobKind, target: string | null = null, posture: Posture = 'firm'): Job {
   return {
@@ -411,12 +416,16 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
   const fronts = shuffle(h, [...FRONTS]);
   const names = shuffle(h, [...SURNAMES]);
 
-  const buildings: Building[] = lots.slice(0, 20).map((p, i) => ({
+  // Names and fronts come round again in a big city: pair them so no two shops share both.
+  const shops = Math.round(lots.length * SHOP_SHARE);
+  const front = (i: number) => fronts[i % fronts.length];
+  const owner = (i: number) => names[(i + Math.floor(i / fronts.length)) % names.length];
+  const buildings: Building[] = lots.slice(0, shops).map((p, i) => ({
     id: `b${i}`,
     kind: 'shop' as const,
-    name: `${names[i]}'s ${fronts[i].front}`,
-    front: fronts[i].front,
-    suits: fronts[i].suits,
+    name: `${owner(i)}'s ${front(i).front}`,
+    front: front(i).front,
+    suits: front(i).suits,
     x: p.x,
     y: p.y,
     protection: int(h, 5, 10) * 5,
@@ -432,17 +441,22 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     feel: calm(),
   }));
 
-  // The boss starts in a rented room in the west; Calloway owns the east.
-  const free = lots.slice(20).sort((a, b) => a.x - b.x || a.y - b.y);
+  // The boss starts in a rented room in the middle of the First Ward (north-west); Calloway's
+  // outfit is established around his warehouse in the Second (north-east), next door.
+  const ward = (wx: number, wy: number) => ({
+    x: Math.round((wx + 0.5) * WARD_BLOCKS * BLOCK_W),
+    y: Math.round((wy + 0.5) * WARD_BLOCKS * BLOCK_H),
+  });
+  const free = lots.slice(shops).sort((a, b) => dist(a, ward(0, 0)) - dist(b, ward(0, 0)) || a.x - b.x || a.y - b.y);
   const home = free[0];
-  const east = [...buildings].sort((a, b) => b.x - a.x || a.y - b.y);
+  const east = [...buildings].sort((a, b) => dist(a, ward(1, 0)) - dist(b, ward(1, 0)) || a.id.localeCompare(b.id));
   const hq = east[0];
   Object.assign(hq, { name: 'Calloway Freight', front: 'Warehouse', suits: 'still', owner: 'rival', racket: 'still', telephone: true });
   const bar = east.find((b) => b !== hq && b.suits === 'speakeasy') ?? east[1];
   Object.assign(bar, { owner: 'rival', racket: 'speakeasy', telephone: true });
   const den = east.find((b) => b !== hq && b !== bar && b.suits === 'gambling') ?? east[2];
   Object.assign(den, { owner: 'rival', racket: 'gambling' });
-  for (const b of east.filter((b) => !b.owner).slice(0, 4)) b.protectedBy = 'rival';
+  for (const b of east.filter((b) => !b.owner).slice(0, RIVAL_SHOPS)) b.protectedBy = 'rival';
 
   // Every other lot is a home: tenements and rowhouses. They pay a little protection each,
   // and Calloway already collects from the ones on his doorstep.
@@ -452,7 +466,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     buildings.push({
       id: `r${i}`,
       kind: 'home',
-      name: `${front} at ${int(h, 2, 60) * 2} ${STREETS[p.y % STREETS.length]}`,
+      name: `${front} at ${int(h, 2, 60) * 2} ${streetOf(p)}`,
       front,
       suits: 'speakeasy',
       x: p.x,

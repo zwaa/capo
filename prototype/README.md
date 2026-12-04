@@ -1,7 +1,7 @@
 # Capo: vertical slice (v2)
 
 The playable prototype of [Capo](../docs/DESIGN.md), scoped as in §17 of the design doc:
-one ward, one established rival (the Calloway Outfit), and **January to June 1927, a week at a time, starting from nothing**.
+four wards (36 blocks, about 216 places), one established rival (the Calloway Outfit, in the Second Ward), and **January to June 1927, a week at a time, starting from nothing**.
 
 v1 (three lieutenants, one order each) taught us that one order a month is too limiting and that the
 tutorial should build the family up from scratch. v2 is rebuilt around that.
@@ -21,6 +21,7 @@ tutorial should build the family up from scratch. v2 is rebuilt around that.
 - **Map modes:** Turf, Wealth, Income, Heat, Mood and Reach (M cycles them), colouring whole blocks with holdings outlined, and more detail up close.
 - **Anyone can be a target.** Warn, rough up or hit anyone: Calloway's people, the patrolman, the beat cop, the captain, the reporter (all named afresh each run), any shop's owner, and your own people. Who they are sets the price, and everyone round them reacts. **People who matter** lists the troublemakers first, with why.
 - **Weekly turns.** Each turn is a week: read the paper, give orders, watch seven days. Jobs keep their progress from week to week. Money settles every week (prices are per week: a shop pays $25 to $50, a hood draws $8); mood, the cooling of heat and patience settle at the end of each four-week month. Twenty-four weeks in all.
+- **A city of four wards.** The First to Fourth Wards, two by two, each three blocks a side. You start in the middle of the First; Calloway is established around his warehouse in the Second, next door. Blocks are named by street and cross street ("the Canal Street block at Hale"). Drag the map to move it, scroll or pinch to zoom; City backs out to the whole map.
 - **Living streets.** While a week plays, hoods walk the roads as small figures: squads in a loose file, collectors door to door, guards pacing, patrols on their beat, Calloway's crews where you can see them. Passers-by and cars are scenery. Slow speed (6s a day) is for watching.
 - **Paper, telegrams, ledger.** The Morning Edition carries only the news. Each week's notices (facts, never instructions) arrive as telegrams on the desk and on the map, and the numbers live in the ledger. A **consigliere** reads it for you, and adds his view to the big decisions.
 - **Cards from the situation.** Decisions come from what's happening: a squeezed shopkeeper's offer, a favour asked by a block that likes you, a petition on one that resents you, a reporter, the beat cop wanting more, a sit-down with Calloway (a truce over a block). Alarms have answers that fit (guard it, warn the owner, the lawyer, the families). People remember: the patrolman's envelope rises, a hood you bailed out takes the fall, a shopkeeper you roughed up comes back.

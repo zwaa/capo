@@ -186,6 +186,8 @@ button {
   height: 100%;
   display: block;
   cursor: pointer;
+  /* One finger scrolls the page up and down; sideways drags and pinches move the map. */
+  touch-action: pan-y;
 }
 .tip {
   position: absolute;
@@ -490,6 +492,31 @@ button {
 }
 .pick .hint {
   color: var(--paper-dim);
+}
+.zoom {
+  position: absolute;
+  top: 10px;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  z-index: 4;
+  display: inline-flex;
+  border: 1px solid var(--rule);
+  background: rgb(11 14 18 / 0.85);
+}
+.zoom button {
+  background: none;
+  border: 0;
+  min-width: 30px;
+  padding: 5px 8px;
+  font: 600 12px var(--head);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.zoom button + button {
+  border-left: 1px solid var(--rule);
+}
+.zoom button:hover {
+  color: var(--ink);
 }
 .modes {
   position: absolute;
@@ -1979,4 +2006,12 @@ h4.sub {
 }
 .hood .hc select {
   flex: 1 1 140px;
+}
+
+/* On a phone the mode switcher takes the top edge: zoom goes to the bottom right, by the legend. */
+@media (max-width: 860px) {
+  .zoom {
+    top: auto;
+    bottom: 8px;
+  }
 }

@@ -3707,8 +3707,8 @@ function checkOver(s: GameState): void {
   }
 }
 
-export const WIN_SCORE = 5500;
-export const DRAW_SCORE = 4350;
+export const WIN_SCORE = 15500;
+export const DRAW_SCORE = 13500;
 
 // ---------------------------------------------------------------- new game
 
