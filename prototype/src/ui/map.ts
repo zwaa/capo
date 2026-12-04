@@ -41,6 +41,9 @@ import {
   seenTile,
   turfAt,
   visible,
+  WARD_BLOCKS,
+  wardName,
+  wardOf,
 } from '../sim/util';
 
 const C = {
@@ -202,12 +205,26 @@ const CARS_PER_100 = 2.5;
 /** Tiles a second: a stroll, and a car in no hurry. */
 const STROLL = 0.22;
 const DRIVE = 1.1;
+/** Zoom limits, as multiples of the whole-city fit; a fresh map opens with tiles at least this big where it can. */
+const MAX_ZOOM = 5;
+const OPEN_TILE = 28;
+/** A press that moves further than this (CSS pixels) is a drag, not a click. */
+const DRAG_SLOP = 5;
 
 export class WardMap {
   private ctx: CanvasRenderingContext2D;
   private tile = 40;
   private ox = 0;
   private oy = 0;
+  /** The view: how far in (1 fits the whole city) and which tile sits at the middle of it. */
+  private zoom = 0;
+  private cx = 0;
+  private cy = 0;
+  private fit = 40;
+  /** Pointers held down on the map, for dragging and pinching. */
+  private held = new Map<number, { x: number; y: number }>();
+  private dragged = false;
+  private pinch = 0;
   private prev = new Map<string, Pos>();
   private animStart = 0;
   private animDur = 1;
@@ -239,11 +256,52 @@ export class WardMap {
       if (h) this.onHover(h.b, h.p, h.px, h.py);
     });
     canvas.addEventListener('mouseleave', () => this.onHover(null, null, 0, 0));
-    // A click (or a tap, on touch screens) picks what's there.
+    // A click (or a tap, on touch screens) picks what's there; a drag pans instead.
     canvas.addEventListener('click', (e) => {
+      if (this.dragged) return;
       const h = this.hit(e);
       if (h) this.onPick(h.b, h.p, h.px, h.py);
     });
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const r = canvas.getBoundingClientRect();
+        this.zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      },
+      { passive: false },
+    );
+    canvas.addEventListener('pointerdown', (e) => {
+      this.held.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.held.size === 1) this.dragged = false;
+      this.pinch = this.spread();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const was = this.held.get(e.pointerId);
+      if (!was) return;
+      const dx = e.clientX - was.x;
+      const dy = e.clientY - was.y;
+      if (!this.dragged && Math.hypot(dx, dy) < DRAG_SLOP) return;
+      if (!this.dragged) canvas.setPointerCapture(e.pointerId);
+      this.dragged = true;
+      this.held.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      // Two fingers: pinch to zoom about their middle, and pan with them.
+      const n = this.held.size;
+      if (n === 2) {
+        const now = this.spread();
+        const r = canvas.getBoundingClientRect();
+        const mid = [...this.held.values()].reduce((m, p) => ({ x: m.x + p.x / 2, y: m.y + p.y / 2 }), { x: 0, y: 0 });
+        if (this.pinch) this.zoomAt(now / this.pinch, mid.x - r.left, mid.y - r.top);
+        this.pinch = now;
+      }
+      this.panBy(dx / n, dy / n);
+    });
+    const release = (e: PointerEvent) => {
+      this.held.delete(e.pointerId);
+      this.pinch = this.spread();
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -262,6 +320,7 @@ export class WardMap {
 
   focus(at: Pos | null): void {
     this.pulse = at ? { at, until: performance.now() + 4000 } : null;
+    if (at) this.show(at);
   }
 
   flash(at: Pos): void {
@@ -274,14 +333,84 @@ export class WardMap {
     this.canvas.width = Math.max(1, Math.round(r.width * dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (!this.state) return;
+    this.layout();
+  }
+
+  /** The space the city is drawn in: the canvas less the overlays above and below. */
+  private viewport(): { x: number; y: number; w: number; h: number } {
+    const r = this.canvas.getBoundingClientRect();
     const pad = 20;
-    // Keep the ward clear of the mode switcher above and the legend below, however much they wrap.
+    // Keep the city clear of the mode switcher above and the legend below, however much they wrap.
     const top = Math.max(pad, this.clearTop + 6);
     const bottom = Math.max(pad, this.clearBottom + 6);
-    this.tile = Math.max(8, Math.floor(Math.min((r.width - pad * 2) / this.state.width, (r.height - top - bottom) / this.state.height)));
-    this.ox = Math.round((r.width - this.tile * this.state.width) / 2);
-    this.oy = Math.round(top + (r.height - top - bottom - this.tile * this.state.height) / 2);
+    return { x: pad, y: top, w: Math.max(1, r.width - pad * 2), h: Math.max(1, r.height - top - bottom) };
+  }
+
+  /** Work out the tile size and offsets from the zoom and the centre, keeping the city on screen. */
+  private layout(): void {
+    const s = this.state;
+    if (!s) return;
+    const v = this.viewport();
+    this.fit = Math.max(4, Math.min(v.w / s.width, v.h / s.height));
+    if (!this.zoom) {
+      // First look: the whole city if it's legible, else in close on the boss's room.
+      this.zoom = Math.min(MAX_ZOOM, Math.max(1, OPEN_TILE / this.fit));
+      const boss = s.people.find((p) => p.id === s.families.player.bossId);
+      this.cx = boss ? boss.homeX + 0.5 : s.width / 2;
+      this.cy = boss ? boss.homeY + 0.5 : s.height / 2;
+    }
+    this.tile = Math.max(4, Math.round(this.fit * this.zoom));
+    const T = this.tile;
+    // Along each axis: centre the city if it fits, otherwise don't let it slide off.
+    const clamp = (c: number, size: number, room: number) =>
+      size * T <= room ? size / 2 : Math.min(size - room / 2 / T, Math.max(room / 2 / T, c));
+    this.cx = clamp(this.cx, s.width, v.w);
+    this.cy = clamp(this.cy, s.height, v.h);
+    this.ox = Math.round(v.x + v.w / 2 - this.cx * T);
+    this.oy = Math.round(v.y + v.h / 2 - this.cy * T);
+  }
+
+  /** Zoom by a factor, keeping the point under (px, py) where it is. */
+  zoomAt(factor: number, px?: number, py?: number): void {
+    if (!this.state) return;
+    const v = this.viewport();
+    const x = px ?? v.x + v.w / 2;
+    const y = py ?? v.y + v.h / 2;
+    const before = { x: (x - this.ox) / this.tile, y: (y - this.oy) / this.tile };
+    this.zoom = Math.min(MAX_ZOOM, Math.max(1, (this.zoom || 1) * factor));
+    this.layout();
+    this.cx += before.x - (x - this.ox) / this.tile;
+    this.cy += before.y - (y - this.oy) / this.tile;
+    this.layout();
+  }
+
+  /** Back out to the whole city. */
+  zoomFit(): void {
+    this.zoom = 1;
+    this.layout();
+  }
+
+  private panBy(dx: number, dy: number): void {
+    this.cx -= dx / this.tile;
+    this.cy -= dy / this.tile;
+    this.layout();
+  }
+
+  /** Bring a place into view (when zoomed in and it's off screen). */
+  show(at: Pos): void {
+    const v = this.viewport();
+    const X = this.ox + (at.x + 0.5) * this.tile;
+    const Y = this.oy + (at.y + 0.5) * this.tile;
+    if (X > v.x && X < v.x + v.w && Y > v.y && Y < v.y + v.h) return;
+    this.cx = at.x + 0.5;
+    this.cy = at.y + 0.5;
+    this.layout();
+  }
+
+  /** How far apart two held pointers are (0 with fewer than two). */
+  private spread(): number {
+    const ps = [...this.held.values()];
+    return ps.length === 2 ? Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) : 0;
   }
 
   /** Space the overlays take at the top and bottom of the map, in CSS pixels: the ward is fitted between them. */
@@ -295,7 +424,11 @@ export class WardMap {
   setState(s: GameState): void {
     const first = this.state !== s;
     this.state = s;
-    if (first) this.resize();
+    if (first) {
+      // A new game opens on the new boss.
+      this.zoom = 0;
+      this.resize();
+    }
   }
 
   /** What's under the pointer: a building and/or a visible person, in canvas pixels. */
@@ -564,6 +697,29 @@ export class WardMap {
         g.arc(c.x, c.y, Math.max(1.5, T * 0.04), 0, Math.PI * 2);
         g.fill();
       }
+    }
+
+    // Ward names, painted on the road at each ward's north-west corner.
+    if (T >= 14) {
+      g.save();
+      g.font = `600 ${Math.max(9, Math.round(T * 0.28))}px Oswald, 'Arial Narrow', sans-serif`;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillStyle = 'rgba(214, 200, 160, 0.42)';
+      for (let wy = 0; wy * WARD_BLOCKS * BLOCK_H < s.height; wy++)
+        for (let wx = 0; wx * WARD_BLOCKS * BLOCK_W < s.width; wx++) {
+          const x = wx * WARD_BLOCKS * BLOCK_W;
+          const y = wy * WARD_BLOCKS * BLOCK_H;
+          const { X, Y } = at(x, y);
+          g.fillText(
+            wardName(wardOf(s, { x: x + 1, y: y + 1 }))
+              .replace(/^the /, '')
+              .toUpperCase(),
+            X + T * 1.15,
+            Y + T * 0.3,
+          );
+        }
+      g.restore();
     }
 
     // Homes on every lot that isn't a shop; then the shops.
