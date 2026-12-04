@@ -9,6 +9,9 @@
 //  - Map modes put one question on the map at a time: Turf (who holds what), Wealth (where the
 //    money is, as a glow), Income (what each of our places paid last month) and Reach (where
 //    sign-ups come easy).
+//  - The streets are alive while the week plays: hoods walk the roads as small figures in hats (a
+//    squad in a loose file, a collector door to door, guards pacing), with passers-by and cars as
+//    scenery. All drawn from the game state; nothing here changes the game.
 //  - Who holds what is public knowledge. Fog of war (a light hatch) only hides people:
 //    rival lieutenants, crews out on jobs and guards.
 
@@ -34,6 +37,7 @@ import {
   idleHoods,
   isBlockId,
   person,
+  protectedBy,
   seenTile,
   turfAt,
   visible,
@@ -184,6 +188,21 @@ interface Pos {
   y: number;
 }
 
+/** A cheap, stable pseudo-random number in [0, 1) for scenery: the same index gives the same passer-by every frame. */
+const hash = (i: number) => {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+/** Roads run along every third row and every fourth column of the grid (see setup.ts). */
+const ROAD_ROW = 3;
+const ROAD_COL = 4;
+/** Scenery, per hundred tiles of map: people out walking, and cars. */
+const WALKERS_PER_100 = 7;
+const CARS_PER_100 = 2.5;
+/** Tiles a second: a stroll, and a car in no hurry. */
+const STROLL = 0.22;
+const DRIVE = 1.1;
+
 export class WardMap {
   private ctx: CanvasRenderingContext2D;
   private tile = 40;
@@ -194,6 +213,8 @@ export class WardMap {
   private animDur = 1;
   private pulse: { at: Pos; until: number } | null = null;
   private flashes: { at: Pos; t: number }[] = [];
+  /** Passers-by and traffic stay home when the reader asks for less motion. */
+  private still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   raf = 0;
   showOrders = true;
   private clearTop = 0;
@@ -307,6 +328,154 @@ export class WardMap {
     return { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
   }
 
+  /** How far through today's step we are, eased (1 once it's done or between days). */
+  private progress(now: number): number {
+    const k = Math.min(1, Math.max(0, (now - this.animStart) / this.animDur));
+    return k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+  }
+
+  /** Where a figure stands for a map tile: on the pavement in front of a lot, or on the road itself. */
+  private kerbside(p: Pos): Pos {
+    if (!isLot(p.x, p.y)) return { x: p.x, y: p.y };
+    const up = p.y % ROAD_ROW === 1;
+    return { x: p.x, y: up ? p.y - 0.62 : p.y + 0.62 };
+  }
+
+  /** A walk from a to b that keeps to the streets: out to the road, along it, across at a junction, back in. */
+  private route(a: Pos, b: Pos): Pos[] {
+    const s = this.state!;
+    const row = (y: number) => Math.min(Math.floor((s.height - 1) / ROAD_ROW) * ROAD_ROW, Math.round(y / ROAD_ROW) * ROAD_ROW);
+    const ra = row(a.y);
+    const rb = row(b.y);
+    const pts = [a, { x: a.x, y: ra }];
+    if (ra !== rb) {
+      const c = Math.min(Math.floor((s.width - 1) / ROAD_COL) * ROAD_COL, Math.round((a.x + b.x) / 2 / ROAD_COL) * ROAD_COL);
+      pts.push({ x: c, y: ra }, { x: c, y: rb });
+    }
+    pts.push({ x: b.x, y: rb }, b);
+    return pts;
+  }
+
+  /** The point k of the way along a walk (0 to 1), and whether there's any walk at all. */
+  private along(pts: Pos[], k: number): { at: Pos; len: number } {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y);
+    let left = len * Math.min(1, Math.max(0, k));
+    for (let i = 1; i < pts.length; i++) {
+      const d = Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y);
+      if (left <= d && d > 0) {
+        const f = left / d;
+        return { at: { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f }, len };
+      }
+      left -= d;
+    }
+    return { at: pts[pts.length - 1], len };
+  }
+
+  /** A small figure in a hat, legs going if they're walking. Faceless and in silhouette, as the period would have it. */
+  private walker(x: number, y: number, colour: string, phase: number, moving: boolean, hat = true): void {
+    const g = this.ctx;
+    const T = this.tile;
+    if (T < 18) {
+      g.fillStyle = colour;
+      g.beginPath();
+      g.arc(x, y, Math.max(1.5, T * 0.07), 0, Math.PI * 2);
+      g.fill();
+      return;
+    }
+    const h = T * 0.3;
+    const swing = moving ? Math.sin(phase) * h * 0.16 : 0;
+    const hip = y - h * 0.34;
+    g.strokeStyle = colour;
+    g.fillStyle = colour;
+    g.lineCap = 'round';
+    g.lineWidth = Math.max(1.2, T * 0.04);
+    g.beginPath();
+    g.moveTo(x, hip);
+    g.lineTo(x + swing, y);
+    g.moveTo(x, hip);
+    g.lineTo(x - swing, y);
+    g.stroke();
+    // Coat: a narrow trapezoid from shoulders to hip.
+    g.beginPath();
+    g.moveTo(x - h * 0.12, y - h * 0.74);
+    g.lineTo(x + h * 0.12, y - h * 0.74);
+    g.lineTo(x + h * 0.15, hip + h * 0.04);
+    g.lineTo(x - h * 0.15, hip + h * 0.04);
+    g.closePath();
+    g.fill();
+    g.beginPath();
+    g.arc(x, y - h * 0.86, h * 0.11, 0, Math.PI * 2);
+    g.fill();
+    if (hat) {
+      g.fillRect(x - h * 0.17, y - h * 0.95, h * 0.34, h * 0.04);
+      g.fillRect(x - h * 0.09, y - h * 1.06, h * 0.18, h * 0.12);
+    }
+    g.lineCap = 'butt';
+  }
+
+  /** People out walking and cars on the roads: scenery only, nothing in the game depends on it. */
+  private drawStreetLife(now: number): void {
+    const s = this.state!;
+    if (this.still) return;
+    const g = this.ctx;
+    const T = this.tile;
+    const t = now / 1000;
+    const rows: number[] = [];
+    for (let y = 0; y < s.height; y += ROAD_ROW) rows.push(y);
+    const cols: number[] = [];
+    for (let x = 0; x < s.width; x += ROAD_COL) cols.push(x);
+    const lines = [
+      ...rows.map((y) => ({ across: true, at: y, len: s.width })),
+      ...cols.map((x) => ({ across: false, at: x, len: s.height })),
+    ];
+    const area = (s.width * s.height) / 100;
+    const walkers = Math.round(area * WALKERS_PER_100);
+    for (let i = 0; i < walkers; i++) {
+      const line = lines[Math.floor(hash(i) * lines.length)];
+      const speed = STROLL * (0.6 + hash(i + 0.5) * 0.8);
+      // Up and down their own stretch of pavement, turning back at the ends.
+      const span = 3 + hash(i + 0.7) * 5;
+      const start = hash(i + 0.3) * Math.max(1, line.len - span);
+      const k = (t * speed) / span + hash(i + 0.9) * 2;
+      const back = Math.floor(k) % 2 === 1;
+      const along = start + (back ? 1 - (k % 1) : k % 1) * span - 0.5;
+      const side = (hash(i + 0.2) < 0.5 ? -1 : 1) * 0.36;
+      const pos = line.across ? { x: along, y: line.at + side } : { x: line.at + side, y: along };
+      const c = this.px(pos);
+      this.walker(c.x, c.y + T * 0.12, 'rgba(141, 149, 161, 0.45)', t * 7 + i, true, hash(i + 0.4) < 0.6);
+    }
+    const cars = Math.round(area * CARS_PER_100);
+    for (let i = 0; i < cars; i++) {
+      const line = lines[Math.floor(hash(i + 100) * lines.length)];
+      const dir = hash(i + 100.5) < 0.5 ? 1 : -1;
+      const span = line.len + 2;
+      let along = (hash(i + 100.3) * span + t * DRIVE * (0.7 + hash(i + 100.8) * 0.6)) % span;
+      if (dir < 0) along = span - along;
+      along -= 1.5;
+      // Keep to the right: the lane depends on the direction of travel.
+      const lane = dir * (line.across ? 0.17 : -0.17);
+      const c = this.px(line.across ? { x: along, y: line.at + lane } : { x: line.at + lane, y: along });
+      const L = T * 0.46;
+      const W = T * 0.22;
+      g.save();
+      g.translate(c.x, c.y);
+      if (!line.across) g.rotate(Math.PI / 2);
+      if (dir < 0) g.rotate(Math.PI);
+      g.fillStyle = '#3a424e';
+      g.fillRect(-L / 2, -W / 2, L, W);
+      g.fillStyle = '#4f5966';
+      g.fillRect(-L * 0.12, -W / 2 + 1, L * 0.3, W - 2);
+      g.fillStyle = 'rgba(240, 214, 150, 0.85)';
+      g.fillRect(L / 2 - 2, -W / 2 + 1, 2, 2);
+      g.fillRect(L / 2 - 2, W / 2 - 3, 2, 2);
+      g.fillStyle = 'rgba(196, 71, 58, 0.7)';
+      g.fillRect(-L / 2, -W / 2 + 1, 1.5, 2);
+      g.fillRect(-L / 2, W / 2 - 3, 1.5, 2);
+      g.restore();
+    }
+  }
+
   private draw(now: number): void {
     const s = this.state;
     const g = this.ctx;
@@ -416,6 +585,8 @@ export class WardMap {
     if (this.mode === 'heat') this.drawHeat();
     if (this.mode === 'mood') this.drawMood();
 
+    if (this.mode === 'turf') this.drawStreetLife(now);
+
     // Orders: dashed lines from each of our people to their one-off jobs.
     if (this.showOrders && !s.run) {
       g.save();
@@ -480,17 +651,37 @@ export class WardMap {
           if (j.done || j.stalled || !j.hoods) continue;
           if (JOBS[j.kind].ongoing && j.kind !== 'guard') continue;
           if (p.family === 'rival' && !seenTile(s, j.x, j.y)) continue;
-          const pos = this.px(this.glide(j.id, { x: j.x, y: j.y }, now));
-          g.fillStyle = famColour(p.family);
-          g.strokeStyle = C.night;
-          g.lineWidth = 1;
+          // The squad walks the streets in a loose file from yesterday's spot to today's; a guard paces.
+          const from = this.kerbside(this.prev.get(j.id) ?? { x: j.x, y: j.y });
+          const path = this.route(from, this.kerbside({ x: j.x, y: j.y }));
+          const k = this.progress(now);
           const n = Math.min(4, j.hoods);
           for (let i = 0; i < n; i++) {
-            g.beginPath();
-            g.arc(pos.x - T * 0.28 + i * T * 0.13, pos.y + T * 0.3, Math.max(2, T * 0.055), 0, Math.PI * 2);
-            g.fill();
-            g.stroke();
+            const ki = Math.min(1, Math.max(0, k * 1.3 - i * 0.1));
+            const { at, len } = this.along(path, ki);
+            const moving = len > 0.05 && ki > 0 && ki < 1;
+            const pace = !moving && j.kind === 'guard' ? Math.sin(now / 900 + i * 1.7) * 0.3 : 0;
+            const c = this.px({ x: at.x + pace + (i - (n - 1) / 2) * 0.16, y: at.y });
+            this.walker(c.x, c.y + T * 0.15, famColour(p.family), now / 110 + i * 1.3, moving || pace !== 0);
           }
+        }
+      }
+      // Collectors make their round: each hood on a collect job calls at one paying door a day.
+      for (const p of s.people) {
+        if (p.status !== 'active') continue;
+        const col = p.jobs.find((j) => j.kind === 'collect' && j.hoods && !j.stalled);
+        if (!col) continue;
+        const doors = protectedBy(s, p.family).sort((a, b) => a.id.localeCompare(b.id));
+        if (!doors.length) continue;
+        const n = Math.min(4, col.hoods);
+        const k = this.progress(now);
+        for (let i = 0; i < n; i++) {
+          const door = (d: number) => doors[(d + i * Math.ceil(doors.length / n)) % doors.length];
+          const today = door(s.run.day);
+          if (p.family === 'rival' && !seenTile(s, today.x, today.y)) continue;
+          const { at, len } = this.along(this.route(this.kerbside(door(Math.max(0, s.run.day - 1))), this.kerbside(today)), k);
+          const c = this.px(at);
+          this.walker(c.x, c.y + T * 0.15, famColour(p.family), now / 110 + i, len > 0.05 && k < 1);
         }
       }
     }
@@ -503,15 +694,17 @@ export class WardMap {
           .filter((b) => holder(b) === p.family && dist(b, { x: p.homeX, y: p.homeY }) <= PATROL_REACH)
           .sort((a, b) => a.id.localeCompare(b.id));
         if (!beat.length) continue;
+        const k = this.progress(now);
         idleHoods(s, p).forEach((h, i) => {
-          const at = beat[(s.run!.day + i * 3) % beat.length];
+          const stop = (d: number) => beat[(d + i * 3) % beat.length];
+          const at = stop(s.run!.day);
           if (p.family === 'rival' && !seenTile(s, at.x, at.y)) return;
-          const c = this.px(at);
-          g.strokeStyle = famColour(p.family);
-          g.lineWidth = 1.5;
-          g.beginPath();
-          g.arc(c.x + T * 0.28 - i * T * 0.12, c.y - T * 0.3, Math.max(2, T * 0.05), 0, Math.PI * 2);
-          g.stroke();
+          const walk = this.along(this.route(this.kerbside(stop(Math.max(0, s.run!.day - 1))), this.kerbside(at)), k);
+          const c = this.px({ x: walk.at.x + 0.2 - i * 0.12, y: walk.at.y });
+          // Off-duty hands on the beat: a little paler than a squad on a job.
+          g.globalAlpha = 0.75;
+          this.walker(c.x, c.y + T * 0.15, famColour(p.family), now / 120 + i * 2.1, walk.len > 0.05 && k < 1);
+          g.globalAlpha = 1;
         });
       }
     }
