@@ -797,7 +797,7 @@ function renderWatch(): string {
                 ? j.stalled
                 : info.ongoing
                   ? j.hoods
-                    ? 'All month'
+                    ? 'Every day'
                     : 'Nothing to do'
                   : j.progress
                     ? `Day ${j.progress} of ${j.days}`
