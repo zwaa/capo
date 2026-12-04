@@ -116,7 +116,8 @@ import type { MapMode } from './map';
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
 const SAVE_KEY = 'capo-slice-v16';
-const SPEEDS = [0, 1100, 550, 220];
+/** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
+const SPEEDS = [0, 6000, 2000, 700];
 
 interface Hot {
   data?: { save?: string; phase?: Phase };
