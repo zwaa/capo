@@ -345,7 +345,8 @@ export class WardMap {
       for (const j of p.jobs) this.prev.set(j.id, { x: j.x, y: j.y });
     }
     this.animStart = performance.now();
-    this.animDur = Math.max(1, durationMs * 0.85);
+    // Glide for the whole step: hour after hour, a walk reads as one walk.
+    this.animDur = Math.max(1, durationMs);
   }
 
   focus(at: Pos | null): void {

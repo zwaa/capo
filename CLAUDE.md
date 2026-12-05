@@ -67,8 +67,10 @@ look at it in the browser (desktop and phone width) or say that you didn't.
 
 ## Game design context (what affects code)
 
-- Weekly turns, monthly books. A month is four weeks of seven days (`WEEK`, `WEEKS` in `util.ts`); it runs day by day and
-  stops at each week's end for orders (`stepDay` returns `'week'`, `startWeek` carries on). Money settles weekly
+- Weekly turns, monthly books. A month is four weeks of seven days (`WEEK`, `WEEKS` in `util.ts`); it runs hour by hour
+  (`stepHour`; `stepDay` plays to the end of a day). Crews walk a street an hour and work takes days (`HOURS`,
+  `WALK`, `pace()`, `travelDays()`); the day's business (events, raids) happens as each day begins. It
+  stops at each week's end for orders (`stepHour` returns `'week'`, `startWeek` carries on). Money settles weekly
   (`settleWeek`; prices are per week); mood, heat cooling and patience at month end (`settleMonth`). Any day can raise a **card** (a decision) that pauses it. Monthly odds in the AI are scaled when it plans weekly.
   Big events offer a **Change of Plans**; orders reach lieutenants by telephone at once or by runner later.
 - **Travel is by path.** The river can only be crossed at a bridge, so how long a walk takes is `travel()` (and a step is `stepTo()`) in `util.ts`, not `dist()`; `dist()` is for "within N tiles" checks like turf. Civic places live in `s.places`, not `s.buildings`.

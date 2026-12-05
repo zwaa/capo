@@ -35,6 +35,20 @@ export const MONTHS = [
 export const WEEK = 7;
 export const WEEKS = 4;
 export const DAYS = WEEK * WEEKS;
+/**
+ * Hours in a day: the smallest step. Crews move hour by hour, so a walk across a
+ * ward takes hours, not days, and a job's length is mostly its work.
+ */
+export const HOURS = 24;
+/** Streets an hour: on foot, by car, and by a car a mechanic looks after. */
+export const WALK = 1;
+export const DRIVE = 2;
+export const DRIVE_TUNED = 3;
+/** How many streets an hour a squad covers. */
+export const pace = (s: GameState, f: FamilyId, car: boolean) => (car ? (has(s, f, 'mechanic') ? DRIVE_TUNED : DRIVE) : WALK);
+/** Days (fractional) a walk or a drive takes. */
+export const travelDays = (s: GameState, f: FamilyId, a: { x: number; y: number }, b: { x: number; y: number }, car = false) =>
+  travel(s, a, b) / (pace(s, f, car) * HOURS);
 export const LT_CAP = 6;
 export const MAX_BRANCHES = 3;
 

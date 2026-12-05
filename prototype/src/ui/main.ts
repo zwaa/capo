@@ -24,7 +24,7 @@ import {
   setPosture,
   startMonth,
   startWeek,
-  stepDay,
+  stepHour,
   moveHood,
 } from '../sim/engine';
 import type { BossAction, JobPlan, Purchase } from '../sim/engine';
@@ -52,6 +52,8 @@ import type {
 import {
   BRANCHES,
   WEEK,
+  HOURS,
+  DAYS,
   WEEKS,
   weekName,
   wardName,
@@ -123,9 +125,12 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v20';
-/** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
-const SPEEDS = [0, 6000, 2000, 700];
+const SAVE_KEY = 'capo-slice-v21';
+/**
+ * Milliseconds an hour takes to play, by speed. A crew walks a street an hour, so at Slow they walk at a believable
+ * pace (a week in a little over two minutes); Normal plays a week in about 25s and Fast in about 8s.
+ */
+const SPEEDS = [0, 800, 150, 50];
 
 interface Hot {
   data?: { save?: string; phase?: Phase };
@@ -603,7 +608,7 @@ function findingMen(): string {
       const feel =
         m.goodwill >= LIKED_MOOD ? 'likes us: more men, and better' : m.fear >= 30 && m.goodwill < 10 ? 'fears us: fewer men' : 'neutral';
       const walk = travel(s, c, { x: boss.homeX, y: boss.homeY });
-      return `<div class="supply"><span><b>${esc(cap(c.name))}</b><small>${esc(GROUNDS[c.kind]!.who)} · ${walk} days' walk · the block ${esc(feel)}</small></span>${
+      return `<div class="supply"><span><b>${esc(cap(c.name))}</b><small>${esc(GROUNDS[c.kind]!.who)} · ${walk === 1 ? "an hour's" : `${walk} hours'`} walk · the block ${esc(feel)}</small></span>${
         out.includes(c.id) ? '<span class="chip ok">Someone is there</span>' : ''
       }</div>`;
     })
@@ -798,12 +803,21 @@ function personRow(p: Person, alwaysOpen: boolean): string {
 
 // ---------------------------------------------------------------- watch panel
 
+/** The day, the time and how far through the month we are. */
+function clock(): string {
+  const run = s.run!;
+  const h = run.hour % 24;
+  const time = h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} ${h < 12 ? 'am' : 'pm'}`;
+  const done = (Math.max(0, run.day - 1) + run.hour / HOURS) / DAYS;
+  return `<div class="clock"><b>Day ${run.day}</b><span class="hint">${time}, ${esc(monthName(s.month))}</span></div>
+      <div class="days"><i style="width:${Math.min(100, done * 100)}%"></i></div>`;
+}
+
 function renderWatch(): string {
   const run = s.run!;
   return `
     <section>
-      <div class="clock"><b>Day ${run.day}</b><span class="hint">${esc(monthName(s.month))}</span></div>
-      <div class="days"><i style="width:${(run.day / 30) * 100}%"></i></div>
+      <div id="clock">${clock()}</div>
       <div class="speed" role="group" aria-label="Speed">${['Pause', 'Slow', 'Normal', 'Fast'].map((t, i) => `<button class="small" data-speed="${i}" aria-pressed="${speed === i}">${t}</button>`).join('')}</div>
       <p class="hint">Changes of Plans left: ${run.changesLeft}. Big events stop the clock.</p>
     </section>
@@ -812,7 +826,7 @@ function renderWatch(): string {
         const jobs = p.jobs
           .map((j) => {
             const info = JOBS[j.kind];
-            const pct = info.ongoing ? (j.stalled || !j.hoods ? 0 : 100) : Math.min(100, (j.progress / Math.max(1, j.days)) * 100);
+            const pct = info.ongoing ? (j.stalled || !j.hoods ? 0 : 100) : Math.min(100, (j.progress / Math.max(1, j.days * HOURS)) * 100);
             const st = j.done
               ? 'Done'
               : j.stalled
@@ -822,7 +836,7 @@ function renderWatch(): string {
                     ? 'Every day'
                     : 'Nothing to do'
                   : j.progress
-                    ? `Day ${j.progress} of ${j.days}`
+                    ? `Day ${Math.ceil(j.progress / HOURS)} of ${j.days}`
                     : 'On the way';
             return `<div class="wjob ${j.stalled ? 'bad' : ''}"><span>${esc(jobTitle(s, j))}</span><small>${esc(st)}</small><div class="bar"><i style="width:${pct}%"></i></div></div>`;
           })
@@ -1034,7 +1048,9 @@ function tick(): void {
   timer = 0;
   if (phase !== 'watch') return;
   map.beginStep(SPEEDS[speed] || 600);
-  const r = stepDay(s);
+  const day = s.run?.day;
+  const logged = s.run?.log.length;
+  const r = stepHour(s);
   if (r === 'week') {
     phase = 'paper';
     note = '';
@@ -1055,7 +1071,10 @@ function tick(): void {
     render();
     return;
   }
-  render();
+  // Most hours only move people: redraw the clock and leave the panels be, unless the day turned or something happened.
+  const clockEl = document.getElementById('clock');
+  if (r === 'continue' && clockEl && s.run?.day === day && s.run?.log.length === logged) clockEl.innerHTML = clock();
+  else render();
   schedule();
 }
 

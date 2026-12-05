@@ -283,6 +283,8 @@ export interface ScheduledEvent {
 
 export interface MonthRun {
   day: number;
+  /** Hours of the current day already played (0 to HOURS). */
+  hour: number;
   /** Weeks of this month already played. */
   weeksDone: number;
   /** Stopped at a week's end, waiting for orders. */
