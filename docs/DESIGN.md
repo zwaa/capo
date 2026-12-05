@@ -177,7 +177,7 @@ Every hood is a person: **a name** (often a nickname), **the same four stats** a
 - **Hoods grow.** A month's work, or a job done well, is experience, and good work sometimes raises the stat that was used. With enough experience a hood is **lieutenant material** and can be promoted in a meeting.
 - **Hoods get hurt by name.** Fights wound, jail or kill specific people, and the newspaper names them. A hood in a cell can be bailed out, or left to sit (and maybe talk).
 - **Letting go:** a hood can be let go between months. One with loose lips talks on the way out.
-- **The hiring hall:** each month a few named hoods are looking for work, with their stats and history on show. A recruiter (§6.4) brings more of them, and better. Now and then a notable turns up: someone with a reputation, already lieutenant material.
+- **Recruiting is a job, not a shop.** There is no hiring hall. A hood or lieutenant goes to a **recruiting ground** (§7.5: the docks, the boxing gym, the church, the rail yard, the courthouse steps as men come out of the cells) and spends a few days asking around. **The ground shapes who turns up:** dockhands and gym men bring muscle, the parish brings loyal men, the rail yard brings drivers, men fresh out of court bring experience and heat. **The block shapes how many:** goodwill there sends more, and better; fear sends fewer and shiftier. **The recruiter's charm** helps, and a recruiter specialist (§6.4) is the best at it. The job ends with **a card of one to three named men**, met in person: take one on for a signing envelope, or nobody. Now and then a notable is among them, already lieutenant material. **Rivals recruit the same way,** so two outfits can be working the same docks. (Replaced the monthly hiring hall, 2026-12-05.)
 
 You care about them through their lieutenant and can step in directly via §5.3.
 
@@ -292,6 +292,19 @@ Each ward has 4–8 businesses. A building has a **front** (barber, laundry, cig
 - **Speakeasy** · **gambling den** · **numbers bank** · **still / brewery** · **warehouse** · **"hotel"** (a brothel in all but name; see §13.1)
 
 **Rackets:** protection · bootlegging (produce → transport → sell) · gambling · numbers · loansharking · and later, unions, construction and legit holdings.
+
+### 7.5 The city's shape
+The city isn't a flat grid of shops.
+- **A river** runs through it, with **docks** along its banks. **Bridges** are the only way across, so travel goes by road and over the bridges: a rival across the water is further away than he looks, a bridge is worth watching, and a crew that has to cross is slower. (Travel is by path, not straight-line distance.)
+- **Civic buildings** are fixed places that can't be bought, signed up or fitted out, and each does something:
+  - **Central precinct:** the captain's office; the captain's envelope is paid here. **Station houses**, one per ward: the beat cops work out of them, and raids on a ward set out from its station, so rackets near a station are raided more and heat costs more nearby.
+  - **Courthouse:** bail, the lawyer's work, and a recruiting ground as men come out of the cells.
+  - **City Hall:** the alderman; fixing and permits (light in the prototype).
+  - **The newspaper** (the Evening Ledger): where the reporter works.
+  - **Church:** charity counts for more on its block; a recruiting ground for loyal men.
+  - **Hospital:** the wounded mend faster.
+  - **Docks, boxing gym, rail yard:** recruiting grounds. Liquor lands at the docks and the rail yard.
+- Civic places are where named figures (§6.9) are found, so they're where you warn, rough up or pay them.
 
 ### 7.2 Dirty and clean money
 - Most income is **dirty**. Bribes and hood wages can be paid with dirty cash, but businesses, campaign donations and going legit need **clean** cash.
@@ -469,7 +482,7 @@ After that the lessons switch off, and the run carries on in the same city. Less
 *v1 and v2 are built and playable (see `prototype/README.md`). Playtesting led to the areas-and-jobs model (§5.2) and starting from nothing (§4, §16). v2 rebuilds the slice around them:*
 - **v2:** one ward, one established rival, **twelve months** (all of 1927), starting with the boss and two hoods. Four areas split into nine branches, with lieutenants taking one to three branches each, ranked job lists, hoods as capacity, the boss on the map, protection separate from property, counted guns, cars and liquor, and the tutorial lessons. Fixing is kept light (the precinct captain). Four specialists: recruiter, armourer, mechanic and lawyer. Change of Plans, react cards, heat, the Wire and the Morning Edition carry over from v1.
 
-- **v3 (scale):** built in three steps. **Weekly turns** (seven days, four weeks to the month, money settled weekly and the slow dials monthly, a weekly edition and weekly telegrams), then **a bigger city** (four wards, two or three rival families, map pan and zoom; first with Calloway alone in the Second Ward, then a second family), then **patches** (§5.7). Six months, January to June 1927. Test: does a week feel plannable, and does running several wards through lieutenants feel like running a family rather than a street?
+- **v3 (scale):** built in three steps. **Weekly turns** (seven days, four weeks to the month, money settled weekly and the slow dials monthly, a weekly edition and weekly telegrams), then **a bigger city** (four wards, two or three rival families, map pan and zoom; first with Calloway alone in the Second Ward, then a second family), then **a city with shape and recruiting** (a river with bridges and docks, travel by path, civic buildings and a station house per ward, §7.5; recruiting as a job at recruiting grounds instead of the hiring hall, §6.2), then **patches** (§5.7). Six months, January to June 1927. Test: does a week feel plannable, and does running several wards through lieutenants feel like running a family rather than a street?
 
 *v1 scope:*
 **Goal: prove the core loop is fun before building anything else.**
@@ -569,4 +582,6 @@ The grilling notes behind §5.2, §5.7, §7.1, §8.1 and §14 are in [IDEAS-gran
 | Scale of the prototype (v3) | Four wards (about 36 blocks, 180 places) with two or three rival families, each with a home ward; weekly turns over six months (24 weeks of four to the month); map pan and zoom. The one-ward city was too small to show the game (2026-12-03) |
 | Patches (coarse jobs) | A lieutenant can be given a patch of blocks with a stance (Grow, Hold, Milk) and turns it into ordinary jobs each week; hand-ordered jobs go on top. Chosen over a better block panel first, because it scales to a bigger city; a block panel may follow (2026-12-03) |
 | Second rival family (v3) | Ned Hollis's gang, smaller and newer, in the Fourth Ward. In this step each rival is at odds only with the player, not with the other rival: they race for free doors but don't fight each other. Hollis notices you once you hold three places on his doorstep, or by the third month. Calloway keeps the sit-down and truce. Losses went from 84 to 110 in 300 games before retuning the score lines (2026-12-04) |
+| Recruiting (prototype) | A Recruit job at a recruiting ground, run by any hood or lieutenant, ends with a card of one to three named men; the ground shapes their stats, the block's mood how many and how good, charm and a recruiter help. Replaces the monthly hiring hall, because buying from a list wasn't involved enough. Rivals recruit the same way (2026-12-05) |
+| The city's shape | A river with bridges as real chokepoints (travel by path over the bridges) and docks; civic buildings (central precinct and a station house per ward, courthouse, City Hall, the newspaper, church, hospital, docks, gym, rail yard) that can't be bought or protected and each do something. The four-ward grid wasn't interesting enough (2026-12-05) |
 | Rival grievances | Taken blocks, insults and broken deals. Looser than grand-strategy war rules: ganging up on one family costs little reputation |
