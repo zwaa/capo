@@ -48,6 +48,8 @@ import type {
   SpecialistKind,
   Stance,
   Mood,
+  FigureRole,
+  Place,
 } from '../sim/types';
 import {
   BRANCHES,
@@ -120,7 +122,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v18';
+const SAVE_KEY = 'capo-slice-v19';
 /** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
 const SPEEDS = [0, 6000, 2000, 700];
 
@@ -1312,12 +1314,36 @@ document.addEventListener('keydown', (e) => {
   schedule();
 });
 
-map.onHover = (b: Building | null, p: Person | null, px: number, py: number) => {
-  if ((!b && !p) || picked) {
+/** What a civic place is for, on hover. */
+function placeUse(c: Place): string {
+  const fig = (role: FigureRole) => s.figures.find((x) => x.role === role)?.name ?? 'nobody just now';
+  switch (c.kind) {
+    case 'precinct':
+      return `${fig('captain')}'s office. His envelope keeps raids down across the city.`;
+    case 'station':
+      return 'The beat works out of here. Rackets within three streets of a station house are raided half as often again.';
+    case 'courthouse':
+      return 'Trials and bail. Nothing to do here yet.';
+    case 'cityhall':
+      return 'The aldermen. Nothing to do here yet.';
+    case 'newspaper':
+      return `${fig('reporter')} works here.`;
+    case 'church':
+      return 'Charity on blocks within four streets goes through the church: half as much goodwill again.';
+    case 'hospital':
+      return 'Crews whose lieutenant lives within six streets can be back on their feet in a week, not a month.';
+    default:
+      return 'Nothing to do here yet.';
+  }
+}
+
+map.onHover = (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => {
+  if ((!b && !p && !place) || picked) {
     tip.hidden = true;
     return;
   }
-  tip.innerHTML = describe(b, p);
+  tip.innerHTML =
+    place && !p ? `<b>${esc(cap(place.name))}</b>${esc(wardName(wardOf(s, place)))}<br>${esc(placeUse(place))}` : describe(b, p);
   tip.hidden = false;
   const wrap = tip.parentElement!.getBoundingClientRect();
   tip.style.left = `${Math.max(4, Math.min(px + 14, wrap.width - 250))}px`;

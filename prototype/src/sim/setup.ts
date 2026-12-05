@@ -1,6 +1,6 @@
 import { chance, int, pick, shuffle } from './rng';
 import type { RngHolder } from './rng';
-import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Posture, Racket, Trait } from './types';
+import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Place, PlaceKind, Posture, Racket, Trait } from './types';
 import { BLOCK_H, BLOCK_W, BRANCHES, LIKED_MOOD, LT_CUT, STREET_NAMES, WARD_BLOCKS, allBlocks, dist, moodOf } from './util';
 
 /** Four wards, two by two, each three blocks a side: roads every 4 tiles across and every 3 down. */
@@ -12,6 +12,24 @@ const SHOP_SHARE = 0.4;
 const RIVAL_SHOPS = 10;
 /** Hollis's smaller, newer outfit in the Fourth Ward. */
 const HOLLIS_SHOPS = 6;
+
+/** The civic places and where they stand (the nearest lot to each spot). City Hall and the courts sit by the river at the middle. */
+const PLACES: { kind: PlaceKind; name: string; at: [number, number] }[] = [
+  { kind: 'cityhall', name: 'City Hall', at: [10, 7] },
+  { kind: 'courthouse', name: 'the County Courthouse', at: [13, 7] },
+  { kind: 'precinct', name: 'Police Headquarters', at: [14, 10] },
+  { kind: 'newspaper', name: 'the Evening Ledger building', at: [10, 4] },
+  { kind: 'station', name: 'the First Ward station house', at: [3, 7] },
+  { kind: 'station', name: 'the Second Ward station house', at: [21, 7] },
+  { kind: 'station', name: 'the Third Ward station house', at: [3, 14] },
+  { kind: 'station', name: 'the Fourth Ward station house', at: [21, 16] },
+  { kind: 'church', name: "St. Brendan's", at: [6, 13] },
+  { kind: 'hospital', name: 'Mercy Hospital', at: [17, 10] },
+  { kind: 'docks', name: 'the West Docks', at: [2, 10] },
+  { kind: 'docks', name: 'the East Docks', at: [22, 11] },
+  { kind: 'gym', name: "Kid Delaney's Gym", at: [14, 16] },
+  { kind: 'railyard', name: 'the Lowell Street rail yard', at: [23, 4] },
+];
 
 export const STREETS = STREET_NAMES;
 
@@ -414,6 +432,13 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
   let nextId = 1;
   const lots: { x: number; y: number }[] = [];
   for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++) if (isLot(x, y)) lots.push({ x, y });
+  // The civic places take their lots first; nobody can buy or sign them up.
+  const places: Place[] = PLACES.map((c, i) => {
+    const spot = { x: c.at[0], y: c.at[1] };
+    const lot = [...lots].sort((a, b) => dist(a, spot) - dist(b, spot) || a.x - b.x || a.y - b.y)[0];
+    lots.splice(lots.indexOf(lot), 1);
+    return { id: `c${i}`, kind: c.kind, name: c.name, x: lot.x, y: lot.y };
+  });
   shuffle(h, lots);
   const fronts = shuffle(h, [...FRONTS]);
   const names = shuffle(h, [...SURNAMES]);
@@ -701,6 +726,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       { role: 'reporter', name: pick(h, REPORTERS), status: 'active', recover: 0 },
     ],
     briefing: null,
+    places,
     history: [],
     moodLog: [],
     stats: { fights: 0, changes: 0, demandsSeen: 0, raids: 0 },

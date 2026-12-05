@@ -37,6 +37,7 @@ import {
   moodOf,
   person,
   WEEKS,
+  travel,
 } from './util';
 
 /** How often a family that's at odds leans on one of the other side's doors, per month. */
@@ -71,8 +72,13 @@ export function planFamily(s: GameState, f: FamilyId): void {
   const weekly = !!s.run?.paused;
   const odds = (p: number) => (weekly ? 1 - Math.pow(1 - p, 1 / WEEKS) : p);
 
+  // An old order on a door the other side now holds on a truce block would break the truce: drop it.
+  const breaksTruce = (target: string | null) => {
+    const b = building(s, target);
+    return !!b && !!s.truce && blockId(b) === s.truce.block && foes.includes(b.protectedBy!);
+  };
   for (const p of members(s, f))
-    p.jobs = p.jobs.filter((j) => !j.done && (!j.target || targets(s, f, j.kind).some((t) => t.id === j.target)));
+    p.jobs = p.jobs.filter((j) => !j.done && (!j.target || targets(s, f, j.kind).some((t) => t.id === j.target)) && !breaksTruce(j.target));
 
   const ensure = (kind: JobKind, want: boolean) => {
     const r = runner(s, f, JOBS[kind].branch);
@@ -110,7 +116,8 @@ export function planFamily(s: GameState, f: FamilyId): void {
     r.jobs.push(blankJob(id(), kind, target, posture));
   };
   const home = runner(s, f, 'protection');
-  const near = <T extends { x: number; y: number }>(xs: T[], from: Person = home) => xs.sort((a, b) => dist(a, from) - dist(b, from));
+  const near = <T extends { x: number; y: number }>(xs: T[], from: Person = home) =>
+    xs.sort((a, b) => travel(s, a, from) - travel(s, b, from));
 
   // Fear and goodwill. A stance on every block we hold: generous where we're rich and unloved,
   // iron fist where a hothead runs protection and the block doesn't fear us yet, firm otherwise.
@@ -132,17 +139,19 @@ export function planFamily(s: GameState, f: FamilyId): void {
   // Before the war, a rival keeps to its own end of the city: nearer its HQ than our boss's room.
   const hqAt = owned(s, f)[0] ?? home;
   const ourBoss = person(s, s.families.player.bossId)!;
-  const inReach = (b: { x: number; y: number }) => aggressive || !rival || dist(b, hqAt) <= dist(b, { x: ourBoss.homeX, y: ourBoss.homeY });
+  const inReach = (b: { x: number; y: number }) =>
+    aggressive || !rival || travel(s, b, hqAt) <= travel(s, b, { x: ourBoss.homeX, y: ourBoss.homeY });
   const free = near(s.buildings.filter((b) => !isHome(b) && b.owner === null && b.protectedBy === null && inReach(b)));
   // An established outfit expands at its own pace: Calloway plans new sign-ups once a month, not every week.
   const expand = !(weekly && rival);
   if (expand)
-    for (const b of free.slice(0, 2)) if (dist(b, home) <= 7) oneOff('signup', b.id, home.traits.includes('hothead') ? 'loud' : 'firm', 2);
+    for (const b of free.slice(0, 2))
+      if (travel(s, b, home) <= 7) oneOff('signup', b.id, home.traits.includes('hothead') ? 'loud' : 'firm', 2);
   // Homes come a block at a time: the nearest block with the most doors that pay nobody.
   const blocks = allBlocks(s)
     .map((id) => ({ id, at: blockCentre(s, id), n: blockFree(s, id).filter(isHome).length }))
-    .filter((x) => x.n >= 2 && inReach(x.at) && dist(x.at, home) <= 6)
-    .sort((a, b) => dist(a.at, home) - a.n - (dist(b.at, home) - b.n));
+    .filter((x) => x.n >= 2 && inReach(x.at) && travel(s, x.at, home) <= 6)
+    .sort((a, b) => travel(s, a.at, home) - a.n - (travel(s, b.at, home) - b.n));
   if (expand && blocks[0] && crewSize(s, home) >= 2) oneOff('block', blocks[0].id, 'firm');
   // Once at odds, now and then lean on one of theirs: pressure, not shooting.
   if (aggressive) {

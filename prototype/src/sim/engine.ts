@@ -20,6 +20,7 @@ import {
   streetOf,
 } from './setup';
 import type {
+  PlaceKind,
   Branch,
   Building,
   Card,
@@ -87,6 +88,10 @@ import {
   monthName,
   FAMILIES,
   RIVALS,
+  nearPlace,
+  placeOf,
+  stepTo,
+  travel,
   foesOf,
   isRival,
   outfit,
@@ -949,14 +954,14 @@ export function forecast(s: GameState, p: Person): { jobs: Record<string, JobPla
       length = 0;
       const doors = blockOpen(s, j.target);
       while (doors.length) {
-        doors.sort((a, b) => dist(a, at) - dist(b, at));
+        doors.sort((a, b) => travel(s, a, at) - travel(s, b, at));
         const d = doors.shift()!;
-        length += Math.ceil(dist(d, at) / speedOf(j)) + doorDays(s, p, j, d);
+        length += Math.ceil(travel(s, d, at) / speedOf(j)) + doorDays(s, p, j, d);
         at = d;
       }
       length = Math.max(1, length);
     } else {
-      const there = Math.ceil(dist(home, targetPos(s, j)) / speedOf(j));
+      const there = Math.ceil(travel(s, home, targetPos(s, j)) / speedOf(j));
       length = Math.max(0, there - 1) + workDays(s, p, j);
     }
     const end = begin + length;
@@ -1003,7 +1008,7 @@ function schedule(s: GameState): void {
   for (const r of RIVALS.flatMap((f) => active(s, f))) {
     for (const j of r.jobs) {
       if (JOBS[j.kind].ongoing || j.stalled || !targetsPlayer(s, j)) continue;
-      const eta = Math.ceil(dist(r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
+      const eta = Math.ceil(travel(s, r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
       // A block that likes us talks: the more goodwill, the likelier the warning.
       const talk = moodOf(s, 'player', blockId(targetPos(s, j))).goodwill / 200;
       if (eta > 3 && chance(s, 0.4 + talk + (r.traits.includes('looselips') ? 0.3 : 0)))
@@ -1102,8 +1107,9 @@ export function stepDay(s: GameState): StepResult {
       const t = targetPos(s, j);
       const speed = j.car ? (has(s, p.family, 'mechanic') ? 3 : 2) : 1;
       for (let i = 0; i < speed && (j.x !== t.x || j.y !== t.y); i++) {
-        if (j.x !== t.x) j.x += Math.sign(t.x - j.x);
-        else j.y += Math.sign(t.y - j.y);
+        const next = stepTo(s, j, t);
+        j.x = next.x;
+        j.y = next.y;
       }
       if (!lead) lead = j;
       if (j.x === t.x && j.y === t.y) {
@@ -1119,8 +1125,9 @@ export function stepDay(s: GameState): StepResult {
     // The runner rides with their most important job, or goes home.
     const goal = lead && !lead.done ? { x: lead.x, y: lead.y } : { x: p.homeX, y: p.homeY };
     for (let i = 0; i < 2 && (p.x !== goal.x || p.y !== goal.y); i++) {
-      if (p.x !== goal.x) p.x += Math.sign(goal.x - p.x);
-      else p.y += Math.sign(goal.y - p.y);
+      const next = stepTo(s, p, goal);
+      p.x = next.x;
+      p.y = next.y;
     }
     if (run.queue.length) break;
   }
@@ -1184,6 +1191,10 @@ function personality(s: GameState, p: Person, j: Job): void {
   }
 }
 
+/** Rackets within this walk of a station house are raided this many times as often. */
+const STATION_REACH = 3;
+const STATION_RAIDS = 1.5;
+
 function raids(s: GameState): void {
   for (const b of s.buildings) {
     if (!b.owner || !b.racket || b.raided) continue;
@@ -1191,7 +1202,9 @@ function raids(s: GameState): void {
     const paid = (fam.captain ? 0.5 : 1) * (beatPaid(s, b.owner, blockId(b)) ? 0.5 : 1);
     // Residents who like the family don't talk to the police.
     const quiet = 1 - moodOf(s, b.owner, blockId(b)).goodwill / 200;
-    if (!chance(s, (heatAt(s, b) / RAID_ODDS) * paid * quiet)) continue;
+    // Raids set out from the ward's station house: a racket round the corner from one is easy pickings.
+    const station = nearPlace(s, 'station', b, STATION_REACH) ? STATION_RAIDS : 1;
+    if (!chance(s, (heatAt(s, b) / RAID_ODDS) * paid * quiet * station)) continue;
     b.raided = true;
     s.stats.raids += b.owner === 'player' ? 1 : 0;
     addHeat(s, b.owner, -5, `Raid on ${b.name} let off steam`, b);
@@ -1690,7 +1703,16 @@ function complete(s: GameState, p: Person, j: Job): void {
       const id = j.target!;
       if (fam.cash < CHARITY_COST) return log(s, `${name} couldn't raise the $${CHARITY_COST} for charity.`, f);
       spend(s, f, CHARITY_COST, `Charity on ${blockName(s, id)}`);
-      addMood(s, f, id, 'goodwill', CHARITY_GOODWILL, 'Charity: coal for the stoves');
+      // Handed out through the church, charity goes further: the priest vouches for it.
+      const church = nearPlace(s, 'church', blockCentre(s, id), CHURCH_REACH);
+      addMood(
+        s,
+        f,
+        id,
+        'goodwill',
+        Math.round(CHARITY_GOODWILL * (church ? CHURCH_CHARITY : 1)),
+        church ? 'Charity through the church' : 'Charity: coal for the stoves',
+      );
       seasoned(s, j);
       log(s, `${squadNames(s, j) || name} handed out coal and turkeys on ${blockName(s, id)}.`, f);
       if (f === 'player')
@@ -2682,8 +2704,9 @@ function replaceFigure(s: GameState, x: Figure): void {
 
 /** Where the officials and the press can be found. */
 function figurePos(s: GameState, role: FigureRole): { x: number; y: number } {
-  if (role === 'captain') return { x: Math.floor(s.width / 2), y: 0 };
-  if (role === 'reporter') return { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+  const at = (kind: PlaceKind) => placeOf(s, kind) ?? { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+  if (role === 'captain') return at('precinct');
+  if (role === 'reporter') return at('newspaper');
   const ours = allBlocks(s).filter((id) => blockBuildings(s, id).some((b) => holder(b) === 'player'));
   const beat = members(s, 'player')
     .flatMap((m) => m.jobs)
@@ -2776,7 +2799,7 @@ export function reach(s: GameState, id: string): Reach {
   const phone = s.buildings.find((b) => b.telephone && b.owner === p.family && b.x === p.x && b.y === p.y);
   if (phone) return { kind: 'phone', days: 0, text: `At ${phone.name}, which has a telephone: orders arrive now` };
   const boss = bossOf(s, p.family);
-  const days = 2 + Math.floor(dist(p, boss) / 4);
+  const days = 2 + Math.floor(travel(s, p, boss) / 4);
   return { kind: 'runner', days, text: `Out on the street: a runner reaches them in ${days} days` };
 }
 
@@ -2864,12 +2887,31 @@ function edition(s: GameState): void {
     ];
 }
 
+/** The wounded whose crew lives near the hospital may be back on their feet at a week's end, not the month's. */
+function mend(s: GameState): void {
+  const near = (at: { x: number; y: number }) => nearPlace(s, 'hospital', at, HOSPITAL_REACH);
+  for (const p of s.people)
+    if (p.status === 'wounded' && near({ x: p.homeX, y: p.homeY }) && chance(s, HOSPITAL_MEND)) {
+      p.status = 'active';
+      p.recover = 0;
+      log(s, `${first(p)} is out of Mercy early.`, p.family);
+    }
+  for (const h of s.hoods) {
+    const boss = person(s, h.under);
+    if (h.status === 'wounded' && boss && near({ x: boss.homeX, y: boss.homeY }) && chance(s, HOSPITAL_MEND)) {
+      h.status = 'active';
+      h.recover = 0;
+    }
+  }
+}
+
 /** A week's end inside the month: the paper and the desk, then orders. The books wait for the month's end. */
 function endWeek(s: GameState): void {
   const run = s.run!;
   run.weeksDone = run.day / WEEK;
   run.paused = true;
   for (const f of FAMILIES) settleWeek(s, f);
+  mend(s);
   for (const p of s.people) p.jobs = p.jobs.filter((j) => !j.done);
   for (const f of RIVALS) planFamily(s, f);
   wire(s);
@@ -3483,6 +3525,12 @@ const RESENT_GOODWILL = 15;
 const OFFER_CHANCE = 0.5;
 /** ...and at this share of the usual price: a bargain, but not a windfall. */
 const OFFER_PRICE = 0.8;
+/** Charity on a block within this walk of a church raises goodwill this many times as much. */
+const CHURCH_REACH = 4;
+const CHURCH_CHARITY = 1.5;
+/** The wounded whose crew lives within this walk of the hospital have this chance a week of coming back early. */
+const HOSPITAL_REACH = 6;
+const HOSPITAL_MEND = 0.5;
 /** A roughed-up shopkeeper's grudge can surface this many months later. */
 const GRUDGE_AFTER = 2;
 /** ...with this chance a month; and a second reminder ends it this often (he's cowed). */
@@ -3736,8 +3784,8 @@ function checkOver(s: GameState): void {
   }
 }
 
-export const WIN_SCORE = 15400;
-export const DRAW_SCORE = 13250;
+export const WIN_SCORE = 13900;
+export const DRAW_SCORE = 11850;
 
 // ---------------------------------------------------------------- new game
 

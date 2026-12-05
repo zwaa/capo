@@ -160,6 +160,27 @@ export interface Hood {
   owes?: boolean;
 }
 
+/** A civic place. The precinct holds the captain; each ward has a station house the beat works out of. */
+export type PlaceKind =
+  | 'precinct'
+  | 'station'
+  | 'courthouse'
+  | 'cityhall'
+  | 'newspaper'
+  | 'church'
+  | 'hospital'
+  | 'docks'
+  | 'gym'
+  | 'railyard';
+
+export interface Place {
+  id: string;
+  kind: PlaceKind;
+  name: string;
+  x: number;
+  y: number;
+}
+
 export interface Line {
   label: string;
   amount: number;
@@ -385,6 +406,8 @@ export interface GameState {
   memory: Record<string, number>;
   /** The patrolman, the beat cop, the captain and the reporter (target ids "fig:<role>"). */
   figures: Figure[];
+  /** Civic places: fixed lots nobody can buy, sign up or fit out, each with its own use. */
+  places: Place[];
   /** A truce with Calloway over one block, until the start of a month: neither side leans on the other's doors there. */
   truce: { block: string; until: number } | null;
   /** The boss's desk: what last month left to deal with (rebuilt at each month end). */

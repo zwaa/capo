@@ -16,7 +16,7 @@
 //    rival lieutenants, crews out on jobs and guards.
 
 import { isLot } from '../sim/setup';
-import type { Building, FamilyId, GameState, Mood, Notice, Person } from '../sim/types';
+import type { Building, FamilyId, GameState, Mood, Notice, Person, Place, PlaceKind } from '../sim/types';
 import {
   LEGIT_TRADE,
   SLOW_HEAT,
@@ -42,6 +42,8 @@ import {
   turfAt,
   visible,
   RIVALS,
+  isBridge,
+  isRiver,
   WARD_BLOCKS,
   wardName,
   wardOf,
@@ -66,6 +68,12 @@ const C = {
   theirFill: '#244d60',
   theirTurf: 'rgba(95, 159, 184, 0.18)',
   plum: '#b48ab0',
+  water: '#1b3f5c',
+  ripple: 'rgba(170, 205, 230, 0.32)',
+  rail: '#6b6f76',
+  stone: '#55524c',
+  stoneLight: '#7a756c',
+  wood: '#4a3b2c',
   plumFill: '#4a2d48',
   plumTurf: 'rgba(180, 138, 176, 0.18)',
   ink: '#e6e1d6',
@@ -73,6 +81,20 @@ const C = {
   blood: '#c4473a',
   fog: 'rgba(5, 7, 10, 0.3)',
   hatch: 'rgba(160, 170, 185, 0.16)',
+};
+
+/** The sign over a civic building's door, close up. */
+const PLACE_SIGN: Record<PlaceKind, string> = {
+  precinct: 'POLICE HQ',
+  station: 'STATION',
+  courthouse: 'COURT',
+  cityhall: 'CITY HALL',
+  newspaper: 'LEDGER',
+  church: 'CHURCH',
+  hospital: 'HOSPITAL',
+  docks: 'DOCKS',
+  gym: 'GYM',
+  railyard: 'RAIL YARD',
 };
 
 const famColour = (f: FamilyId) => (f === 'player' ? C.lamp : f === 'hollis' ? C.plum : C.steel);
@@ -220,6 +242,8 @@ const DRAG_SLOP = 5;
 export class WardMap {
   private ctx: CanvasRenderingContext2D;
   private tile = 40;
+  /** Road routes for the figures walking about, by their ends. */
+  private paths = new Map<string, Pos[]>();
   private ox = 0;
   private oy = 0;
   /** The view: how far in (1 fits the whole city) and which tile sits at the middle of it. */
@@ -246,7 +270,7 @@ export class WardMap {
   notices: Notice[] = [];
   mode: MapMode = 'turf';
   state: GameState | null = null;
-  onHover: (b: Building | null, p: Person | null, px: number, py: number) => void = () => {};
+  onHover: (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => void = () => {};
   /** A click or tap on the map (b and p are null for an empty spot). */
   onPick: (b: Building | null, p: Person | null, px: number, py: number) => void = () => {};
   /** The tile picked for orders, outlined on the map. */
@@ -259,7 +283,7 @@ export class WardMap {
     new ResizeObserver(() => this.resize()).observe(canvas);
     canvas.addEventListener('mousemove', (e) => {
       const h = this.hit(e);
-      if (h) this.onHover(h.b, h.p, h.px, h.py);
+      if (h) this.onHover(h.b, h.p, h.px, h.py, h.place);
     });
     canvas.addEventListener('mouseleave', () => this.onHover(null, null, 0, 0));
     // A click (or a tap, on touch screens) picks what's there; a drag pans instead.
@@ -438,7 +462,7 @@ export class WardMap {
   }
 
   /** What's under the pointer: a building and/or a visible person, in canvas pixels. */
-  private hit(e: MouseEvent): { b: Building | null; p: Person | null; px: number; py: number } | null {
+  private hit(e: MouseEvent): { b: Building | null; p: Person | null; px: number; py: number; place: Place | null } | null {
     const s = this.state;
     if (!s) return null;
     const r = this.canvas.getBoundingClientRect();
@@ -448,7 +472,8 @@ export class WardMap {
     const ty = Math.floor((py - this.oy) / this.tile);
     const b = s.buildings.find((b) => b.x === tx && b.y === ty) ?? null;
     const p = s.people.find((p) => p.status === 'active' && p.x === tx && p.y === ty && visible(s, p)) ?? null;
-    return { b, p, px, py };
+    const place = s.places.find((c) => c.x === tx && c.y === ty) ?? null;
+    return { b, p, px, py, place };
   }
 
   private loop(now: number): void {
@@ -480,18 +505,64 @@ export class WardMap {
     return { x: p.x, y: up ? p.y - 0.62 : p.y + 0.62 };
   }
 
-  /** A walk from a to b that keeps to the streets: out to the road, along it, across at a junction, back in. */
+  /** A walk from a to b that keeps to the streets: out to the road, along the roads (over a bridge if need be), back in. */
   private route(a: Pos, b: Pos): Pos[] {
+    const ea = this.onRoad(a);
+    const eb = this.onRoad(b);
+    return [a, ea, ...this.roadPath(ea, eb), eb, b];
+  }
+
+  /** The road tile a point steps out onto: the road above or below its lot, whichever is nearer and dry. */
+  private onRoad(p: Pos): Pos {
     const s = this.state!;
-    const row = (y: number) => Math.min(Math.floor((s.height - 1) / ROAD_ROW) * ROAD_ROW, Math.round(y / ROAD_ROW) * ROAD_ROW);
-    const ra = row(a.y);
-    const rb = row(b.y);
-    const pts = [a, { x: a.x, y: ra }];
-    if (ra !== rb) {
-      const c = Math.min(Math.floor((s.width - 1) / ROAD_COL) * ROAD_COL, Math.round((a.x + b.x) / 2 / ROAD_COL) * ROAD_COL);
-      pts.push({ x: c, y: ra }, { x: c, y: rb });
+    const x = Math.min(s.width - 1, Math.max(0, Math.round(p.x)));
+    const y = Math.round(p.y);
+    const dry = (yy: number) => yy >= 0 && yy < s.height && (!isRiver(x, yy) || isBridge(x, yy));
+    if (!isLot(x, Math.min(s.height - 1, Math.max(0, y))) && dry(y)) return { x, y };
+    const up = Math.floor(p.y / ROAD_ROW) * ROAD_ROW;
+    const down = up + ROAD_ROW;
+    const order = p.y - up <= down - p.y ? [up, down] : [down, up];
+    const r = order.find(dry) ?? up;
+    return { x, y: r };
+  }
+
+  /** The corners of the shortest way along the roads between two road tiles (cached: the streets don't move). */
+  private roadPath(a: Pos, b: Pos): Pos[] {
+    const key = `${a.x},${a.y}>${b.x},${b.y}`;
+    const hit = this.paths.get(key);
+    if (hit) return hit;
+    const s = this.state!;
+    const W = s.width;
+    const ok = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < s.height && !isLot(x, y) && (!isRiver(x, y) || isBridge(x, y));
+    const from = new Int16Array(W * s.height).fill(-1);
+    const start = a.y * W + a.x;
+    const goal = b.y * W + b.x;
+    from[start] = start;
+    const q = [start];
+    for (let i = 0; i < q.length && from[goal] < 0; i++) {
+      const x = q[i] % W;
+      const y = Math.floor(q[i] / W);
+      for (const [nx, ny] of [
+        [x + 1, y],
+        [x - 1, y],
+        [x, y + 1],
+        [x, y - 1],
+      ]) {
+        if (!ok(nx, ny) || from[ny * W + nx] >= 0) continue;
+        from[ny * W + nx] = q[i];
+        q.push(ny * W + nx);
+      }
     }
-    pts.push({ x: b.x, y: rb }, b);
+    const tiles: Pos[] = [];
+    if (from[goal] >= 0) for (let c = goal; c !== start; c = from[c]) tiles.unshift({ x: c % W, y: Math.floor(c / W) });
+    // Keep only the corners.
+    const pts = tiles.filter((t, i) => {
+      const p = i ? tiles[i - 1] : a;
+      const n = tiles[i + 1];
+      return !n || n.x - t.x !== t.x - p.x || n.y - t.y !== t.y - p.y;
+    });
+    if (this.paths.size > 5000) this.paths.clear();
+    this.paths.set(key, pts);
     return pts;
   }
 
@@ -564,10 +635,22 @@ export class WardMap {
     for (let y = 0; y < s.height; y += ROAD_ROW) rows.push(y);
     const cols: number[] = [];
     for (let x = 0; x < s.width; x += ROAD_COL) cols.push(x);
-    const lines = [
-      ...rows.map((y) => ({ across: true, at: y, len: s.width })),
-      ...cols.map((x) => ({ across: false, at: x, len: s.height })),
-    ];
+    // Each road, in the stretches the river leaves dry (a bridge carries its road over).
+    const wet = (x: number, y: number) => isRiver(x, y) && !isBridge(x, y);
+    const lines: { across: boolean; at: number; from: number; len: number }[] = [];
+    const stretches = (across: boolean, at: number, n: number) => {
+      let from = -1;
+      for (let i = 0; i <= n; i++) {
+        const dry = i < n && !wet(across ? i : at, across ? at : i);
+        if (dry && from < 0) from = i;
+        if (!dry && from >= 0) {
+          if (i - from >= 3) lines.push({ across, at, from, len: i - from });
+          from = -1;
+        }
+      }
+    };
+    for (const y of rows) stretches(true, y, s.width);
+    for (const x of cols) stretches(false, x, s.height);
     const area = (s.width * s.height) / 100;
     const walkers = Math.round(area * WALKERS_PER_100);
     for (let i = 0; i < walkers; i++) {
@@ -575,7 +658,7 @@ export class WardMap {
       const speed = STROLL * (0.6 + hash(i + 0.5) * 0.8);
       // Up and down their own stretch of pavement, turning back at the ends.
       const span = 3 + hash(i + 0.7) * 5;
-      const start = hash(i + 0.3) * Math.max(1, line.len - span);
+      const start = line.from + hash(i + 0.3) * Math.max(1, line.len - span);
       const k = (t * speed) / span + hash(i + 0.9) * 2;
       const back = Math.floor(k) % 2 === 1;
       const along = start + (back ? 1 - (k % 1) : k % 1) * span - 0.5;
@@ -591,7 +674,12 @@ export class WardMap {
       const span = line.len + 2;
       let along = (hash(i + 100.3) * span + t * DRIVE * (0.7 + hash(i + 100.8) * 0.6)) % span;
       if (dir < 0) along = span - along;
-      along -= 1.5;
+      along += line.from - 1.5;
+      // Cars turn off before the water.
+      const end = line.from + line.len;
+      const wetAt = (k: number) =>
+        k >= 0 && k < (line.across ? s.width : s.height) && wet(line.across ? k : line.at, line.across ? line.at : k);
+      if ((along < line.from - 0.4 && wetAt(line.from - 1)) || (along > end - 0.6 && wetAt(end))) continue;
       // Keep to the right: the lane depends on the direction of travel.
       const lane = dir * (line.across ? 0.17 : -0.17);
       const c = this.px(line.across ? { x: along, y: line.at + lane } : { x: line.at + lane, y: along });
@@ -626,15 +714,17 @@ export class WardMap {
     const at = (x: number, y: number) => ({ X: this.ox + x * T, Y: this.oy + y * T });
     const inMap = (x: number, y: number) => x >= 0 && y >= 0 && x < s.width && y < s.height;
     const shops = new Map(s.buildings.map((b) => [`${b.x},${b.y}`, b]));
+    const civic = new Set(s.places.map((c) => `${c.x},${c.y}`));
 
     // Roads and pavements.
     for (let y = 0; y < s.height; y++) {
       for (let x = 0; x < s.width; x++) {
         const { X, Y } = at(x, y);
-        g.fillStyle = isLot(x, y) ? C.pavement : C.road;
+        g.fillStyle = isLot(x, y) ? C.pavement : isRiver(x, y) && !isBridge(x, y) ? C.water : C.road;
         g.fillRect(X, Y, T, T);
       }
     }
+    this.drawRiver();
     // Lane markings down the middle of each road, not across junctions.
     g.save();
     g.strokeStyle = C.roadLine;
@@ -642,9 +732,10 @@ export class WardMap {
     g.setLineDash([T * 0.22, T * 0.2]);
     for (let y = 0; y < s.height; y++) {
       for (let x = 0; x < s.width; x++) {
-        if (isLot(x, y)) continue;
+        if (isLot(x, y) || (isRiver(x, y) && !isBridge(x, y))) continue;
         const { X, Y } = at(x, y);
-        const rowRoad = y % 3 === 0;
+        // A bridge carries the cross street over the water.
+        const rowRoad = y % 3 === 0 && !isBridge(x, y);
         const colRoad = x % 4 === 0;
         if (rowRoad && !colRoad) {
           g.beginPath();
@@ -689,6 +780,7 @@ export class WardMap {
     // Streetlamps at the junctions.
     for (let y = 0; y < s.height; y += 3) {
       for (let x = 0; x < s.width; x += 4) {
+        if (isRiver(x, y)) continue;
         const c = this.px({ x, y });
         // Lamps burn low next to a hot block: a light hint of heat on the ordinary map.
         const near = [-1, 0].flatMap((dx) => [-1, 0].map((dy) => s.blockHeat[`blk${x / BLOCK_W + dx}-${y / BLOCK_H + dy}`] ?? 0));
@@ -733,13 +825,14 @@ export class WardMap {
     const bossAt = (x: number, y: number) => !!boss && boss.homeX === x && boss.homeY === y;
     for (let y = 0; y < s.height; y++) {
       for (let x = 0; x < s.width; x++) {
-        if (isLot(x, y) && !shops.has(`${x},${y}`)) this.drawHome(x, y, bossAt(x, y), null);
+        if (isLot(x, y) && !shops.has(`${x},${y}`) && !civic.has(`${x},${y}`)) this.drawHome(x, y, bossAt(x, y), null);
       }
     }
     for (const b of s.buildings) {
       if (b.kind === 'home') this.drawHome(b.x, b.y, bossAt(b.x, b.y), b.protectedBy);
       else this.drawShop(b, now);
     }
+    for (const c of s.places) this.drawPlace(c);
 
     if (this.mode === 'reach') this.drawReach();
     if (this.mode === 'income') this.drawIncome();
@@ -1265,6 +1358,92 @@ export class WardMap {
   }
 
   /** A home: brick tenement or rowhouse, a few windows lit. The boss's rented room has a light on. */
+  /** Ripples on the water, and railings on the bridges. */
+  private drawRiver(): void {
+    const s = this.state!;
+    const g = this.ctx;
+    const T = this.tile;
+    g.save();
+    g.lineWidth = Math.max(1, T * 0.03);
+    for (let y = 0; y < s.height; y++)
+      for (let x = 0; x < s.width; x++) {
+        if (!isRiver(x, y)) continue;
+        const X = this.ox + x * T;
+        const Y = this.oy + y * T;
+        if (isBridge(x, y)) {
+          // Railings either side of the roadway.
+          g.fillStyle = C.rail;
+          g.fillRect(X + T * 0.04, Y, Math.max(1.5, T * 0.07), T);
+          g.fillRect(X + T * 0.89, Y, Math.max(1.5, T * 0.07), T);
+          continue;
+        }
+        g.strokeStyle = C.ripple;
+        for (let i = 0; i < 2; i++) {
+          const yy = Y + T * (0.32 + i * 0.36);
+          const off = ((x * 7 + y * 3 + i * 5) % 10) / 10;
+          g.beginPath();
+          g.moveTo(X + T * (0.1 + off * 0.3), yy);
+          g.lineTo(X + T * (0.4 + off * 0.3), yy);
+          g.stroke();
+        }
+      }
+    g.restore();
+  }
+
+  /** A civic building: grey stone with a name over the door; the docks in timber. */
+  private drawPlace(c: Place): void {
+    const g = this.ctx;
+    const T = this.tile;
+    const X = this.ox + c.x * T;
+    const Y = this.oy + c.y * T;
+    const m = T * 0.08;
+    const w = T - 2 * m;
+    const docks = c.kind === 'docks' || c.kind === 'railyard';
+    g.fillStyle = docks ? C.wood : C.stone;
+    g.fillRect(X + m, Y + m, w, w);
+    if (docks) {
+      // Planks, or rails.
+      g.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+      g.lineWidth = 1;
+      for (let i = 1; i < 4; i++) {
+        g.beginPath();
+        if (c.kind === 'docks') {
+          g.moveTo(X + m, Y + m + (w * i) / 4);
+          g.lineTo(X + m + w, Y + m + (w * i) / 4);
+        } else {
+          g.moveTo(X + m + (w * i) / 4, Y + m);
+          g.lineTo(X + m + (w * i) / 4, Y + m + w);
+        }
+        g.stroke();
+      }
+    } else {
+      // A pediment and columns: the look of a public building.
+      g.fillStyle = C.stoneLight;
+      g.beginPath();
+      g.moveTo(X + m, Y + m + w * 0.3);
+      g.lineTo(X + T / 2, Y + m + w * 0.06);
+      g.lineTo(X + m + w, Y + m + w * 0.3);
+      g.closePath();
+      g.fill();
+      for (let i = 0; i < 4; i++) g.fillRect(X + m + w * (0.14 + i * 0.22), Y + m + w * 0.38, Math.max(1.5, w * 0.08), w * 0.48);
+      if (c.kind === 'church') {
+        g.fillRect(X + T / 2 - T * 0.02, Y + m - T * 0.06, T * 0.04, T * 0.16);
+        g.fillRect(X + T / 2 - T * 0.06, Y + m - T * 0.02, T * 0.12, T * 0.04);
+      }
+    }
+    if (T >= 26) {
+      g.save();
+      g.font = `600 ${Math.max(8, Math.round(T * 0.2))}px Oswald, 'Arial Narrow', sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = C.night;
+      g.fillRect(X + m, Y + T - m - T * 0.24, w, T * 0.24);
+      g.fillStyle = C.ink;
+      g.fillText(PLACE_SIGN[c.kind], X + T / 2, Y + T - m - T * 0.12);
+      g.restore();
+    }
+  }
+
   private drawHome(x: number, y: number, bossHome: boolean, pays: FamilyId | null): void {
     const g = this.ctx;
     const T = this.tile;

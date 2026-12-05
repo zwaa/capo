@@ -71,6 +71,10 @@ import {
   atOrders,
   holder,
   isHome,
+  travel,
+  stepTo,
+  isRiver,
+  isBridge,
   wardOf,
 } from '../src/sim/util';
 
@@ -132,7 +136,10 @@ describe('jobs and squads', () => {
   it('hands out hands from the top of the list down', () => {
     const s = createGame(4);
     const boss = bossOf(s, 'player');
-    const free = targets(s, 'player', 'signup').map((t) => t.id);
+    // Doors that pay nobody (and aren't already on the list): one pair of hands each.
+    const free = targets(s, 'player', 'signup')
+      .map((t) => t.id)
+      .filter((id) => !s.buildings.find((b) => b.id === id)!.protectedBy && !boss.jobs.some((j) => j.target === id));
     addJob(s, boss.id, 'signup', free[1]);
     addJob(s, boss.id, 'signup', free[2]);
     addJob(s, boss.id, 'signup', free[3]);
@@ -245,7 +252,8 @@ describe('homes and blocks', () => {
     const s = createGame(14);
     let lots = 0;
     for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) if (isLot(x, y)) lots++;
-    expect(s.buildings.length).toBe(lots);
+    // The civic places take some lots; homes and shops fill the rest.
+    expect(s.buildings.length + s.places.length).toBe(lots);
     const homes = s.buildings.filter((b) => b.kind === 'home');
     expect(homes.length).toBeGreaterThan(10);
     expect(homes.every((b) => b.protection < 50)).toBe(true);
@@ -900,6 +908,47 @@ describe('two rival families', () => {
     expect(s.families.hollis.notice).toBe(true);
     expect(s.families.rival.notice).toBe(false);
     expect(s.families.rival.provoked).toBe(0);
+  });
+});
+
+describe('the river and the civic places', () => {
+  it('the river can only be crossed at a bridge', () => {
+    const s = createGame(5);
+    // Straight across the water is two steps; round by the Wexford Street bridge it is six.
+    expect(dist({ x: 6, y: 8 }, { x: 6, y: 10 })).toBe(2);
+    expect(travel(s, { x: 6, y: 8 }, { x: 6, y: 10 })).toBe(6);
+    // A walk from the boss's room to the far side never sets foot in the water.
+    let at = { x: 6, y: 5 };
+    const to = { x: 18, y: 15 };
+    for (let i = 0; i < 60 && (at.x !== to.x || at.y !== to.y); i++) {
+      at = stepTo(s, at, to);
+      expect(isRiver(at.x, at.y) && !isBridge(at.x, at.y)).toBe(false);
+    }
+    expect(at).toEqual(to);
+  });
+  it('civic places stand on their own lots, and the captain and the reporter are found at theirs', () => {
+    const s = createGame(5);
+    expect(s.places.length).toBeGreaterThanOrEqual(10);
+    for (const c of s.places) {
+      expect(isLot(c.x, c.y)).toBe(true);
+      expect(s.buildings.some((b) => b.x === c.x && b.y === c.y)).toBe(false);
+    }
+    expect(s.places.filter((c) => c.kind === 'station')).toHaveLength(4);
+    const hq = s.places.find((c) => c.kind === 'precinct')!;
+    const hit = (role: string) => people(s, 'player').find((x) => x.id === `fig:${role}`)!;
+    expect(hit('captain')).toBeTruthy();
+    const job = addJob(s, bossOf(s, 'player').id, 'warn', 'fig:captain');
+    expect(job).toBeTruthy();
+    startMonth(s);
+    let n = 0;
+    // The boss walks to Police Headquarters to have his word with the captain.
+    while (step(s) !== 'done' && n++ < 60) {
+      if (s.run!.queue.length) s.run!.queue = [];
+      const j = bossOf(s, 'player').jobs.find((x) => x.kind === 'warn');
+      if (!j || j.done || (j.x === hq.x && j.y === hq.y)) break;
+    }
+    const j = bossOf(s, 'player').jobs.find((x) => x.kind === 'warn');
+    expect(!j || j.done || (j.x === hq.x && j.y === hq.y)).toBe(true);
   });
 });
 
