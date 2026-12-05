@@ -160,6 +160,16 @@ export function stepTo(s: GameState, a: { x: number; y: number }, b: { x: number
   return sx ? { x: a.x + sx, y: a.y } : { x: a.x, y: a.y + sy };
 }
 
+/** Recruiting grounds: who turns up there. */
+export const GROUNDS: Partial<Record<PlaceKind, { who: string }>> = {
+  docks: { who: 'dockhands: muscle' },
+  gym: { who: 'fighters: muscle and nerve' },
+  church: { who: 'parish boys: loyal, and they can talk' },
+  railyard: { who: 'drivers and brakemen: nerve' },
+  courthouse: { who: 'men out of the cells: seasoned, and known to the police' },
+};
+export const place = (s: GameState, id: string | null) => (id ? s.places.find((c) => c.id === id) : undefined);
+
 /** The civic place of a kind nearest a spot (or the first, with no spot). */
 export function placeOf(s: GameState, kind: PlaceKind, near?: { x: number; y: number }): Place | undefined {
   const xs = s.places.filter((p) => p.kind === kind);
@@ -371,7 +381,7 @@ export const label = (p: Person) => `${first(p)} "${p.nickname}" ${p.name.split(
 
 export const BRANCHES: { id: Branch; area: string; label: string; stat: 'muscle' | 'brains' | 'charm'; blurb: string }[] = [
   { id: 'protection', area: 'Muscle', label: 'Protection', stat: 'muscle', blurb: 'Sign up shops and collect from them' },
-  { id: 'enforcement', area: 'Muscle', label: 'Enforcement', stat: 'muscle', blurb: 'Guard what we have, hit back, hit first' },
+  { id: 'enforcement', area: 'Muscle', label: 'Enforcement', stat: 'muscle', blurb: 'Find men, guard what we have, hit back, hit first' },
   { id: 'acquisitions', area: 'Property', label: 'Acquisitions', stat: 'brains', blurb: 'Buy buildings, or take them' },
   { id: 'fronts', area: 'Property', label: 'Fronts', stat: 'brains', blurb: 'Fit out back rooms, put in telephones' },
   { id: 'speakeasies', area: 'Vice', label: 'Speakeasies', stat: 'charm', blurb: 'Run the bars' },
@@ -396,7 +406,8 @@ export type TargetRule =
   | 'phone'
   | 'beat'
   | 'area'
-  | 'foeArea';
+  | 'foeArea'
+  | 'ground';
 
 export interface JobInfo {
   branch: Branch;
@@ -413,6 +424,18 @@ export interface JobInfo {
 }
 
 export const JOBS: Record<JobKind, JobInfo> = {
+  recruit: {
+    branch: 'enforcement',
+    label: 'Recruit',
+    verb: 'Looking for men at',
+    target: 'ground',
+    ongoing: false,
+    car: false,
+    work: 3,
+    risky: false,
+    stat: 'charm',
+    hint: 'One hood asks around a recruiting ground for a few days, then you meet a few men (two as a rule) and take on any of them, or nobody. Where you look shapes who turns up; a block that likes us sends more, and better.',
+  },
   collect: {
     branch: 'protection',
     label: 'Collect protection',
@@ -702,6 +725,8 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
       return s.buildings.filter((b) => b.owner === f && !b.telephone).map((b) => bl(b));
     case 'beat':
       return allBlocks(s).map((id) => ({ id, label: `${cap(blockName(s, id))} (heat ${s.blockHeat[id] ?? 0})` }));
+    case 'ground':
+      return s.places.filter((c) => GROUNDS[c.kind]).map((c) => ({ id: c.id, label: `${cap(c.name)} (${GROUNDS[c.kind]!.who})` }));
     case 'area':
       return allBlocks(s).map((id) => {
         const m = moodOf(s, f, id);
@@ -881,7 +906,7 @@ export function targetName(s: GameState, id: string): string {
   if (h) return hoodLabel(h);
   if (id.startsWith('fig:')) return figure(s, id.slice(4) as FigureRole)?.name ?? '?';
   if (id.startsWith('own:')) return `the owner of ${building(s, id.slice(4))?.name ?? '?'}`;
-  return building(s, id)?.name ?? '?';
+  return building(s, id)?.name ?? s.places.find((c) => c.id === id)?.name ?? '?';
 }
 
 export const figure = (s: GameState, role: FigureRole): Figure | undefined => s.figures.find((x) => x.role === role);

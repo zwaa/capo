@@ -3,7 +3,7 @@
 // does, and only targets what its people could know about.
 
 import { chance } from './rng';
-import { blankJob, makeHood } from './setup';
+import { blankJob } from './setup';
 import type { FamilyId, GameState, JobKind, Person, Posture } from './types';
 import {
   JOBS,
@@ -17,7 +17,6 @@ import {
   crewSize,
   dist,
   gunPrice,
-  has,
   hoodPrice,
   members,
   foesOf,
@@ -38,6 +37,7 @@ import {
   person,
   WEEKS,
   travel,
+  GROUNDS,
 } from './util';
 
 /** How often a family that's at odds leans on one of the other side's doors, per month. */
@@ -60,6 +60,19 @@ const MAX_BEATS = 2;
 const ROUGH_CHANCE = 0.2;
 const GENEROUS_FROM = 3000;
 const CHARITY_FROM = 2000;
+
+/** How many more hands a person's list wants than their crew has. */
+export const gapOf = (s: GameState, p: Person) =>
+  p.jobs.reduce((n, j) => n + (JOBS[j.kind].ongoing ? 1 : j.kind === 'takeover' ? 4 : 2), 0) - crewSize(s, p);
+/** Whoever in the family is shortest of hands for the jobs on their list (null if nobody is). */
+export function shortest(s: GameState, f: FamilyId): Person | null {
+  const short = members(s, f)
+    .filter((p) => p.status === 'active')
+    .sort((a, b) => gapOf(s, b) - gapOf(s, a))[0];
+  return short && gapOf(s, short) > 0 ? short : null;
+}
+/** Recruiting jobs out at once, at most. */
+const MAX_RECRUITING = 2;
 
 export function planFamily(s: GameState, f: FamilyId): void {
   const fam = s.families[f];
@@ -207,40 +220,28 @@ export function planFamily(s: GameState, f: FamilyId): void {
     if (collector.status === 'active' && targets(s, f, 'rough').some((x) => x.id === collector.id)) oneOff('rough', collector.id);
   }
 
-  // Supplies: arm everyone, keep a car, hire enough hoods for the lists.
-  const buy = (what: 'hood' | 'gun' | 'car', to?: Person) => {
-    const cost = what === 'hood' ? hoodPrice(s, f) : what === 'gun' ? gunPrice(s, f) : carPrice(s, f);
+  // Supplies: arm everyone and keep a car.
+  const buy = (what: 'gun' | 'car') => {
+    const cost = what === 'gun' ? gunPrice(s, f) : carPrice(s, f);
     fam.cash -= cost;
-    fam.ledger.push({ label: what === 'hood' ? 'New hood' : what === 'gun' ? 'A pistol' : 'A car', amount: -cost });
-    if (what === 'hood') {
-      // The player's side picks the best of the hiring hall; Calloway takes whoever walks in.
-      const pickd =
-        f === 'player'
-          ? [...s.market].sort((a, b) => b.muscle + b.brains + b.nerve + b.charm - (a.muscle + a.brains + a.nerve + a.charm))[0]
-          : makeHood(s, `h${s.nextId++}`, f, to!.id, has(s, f, 'recruiter') ? 1 : 0);
-      if (!pickd) {
-        fam.cash += cost;
-        fam.ledger.pop();
-        return;
-      }
-      pickd.family = f;
-      pickd.under = to!.id;
-      s.hoods.push(pickd);
-      s.market = s.market.filter((x) => x !== pickd);
-    } else if (what === 'gun') fam.guns++;
+    fam.ledger.push({ label: what === 'gun' ? 'A pistol' : 'A car', amount: -cost });
+    if (what === 'gun') fam.guns++;
     else fam.cars++;
   };
   if (fam.cars < 1 && fam.cash > carPrice(s, f) + 600) buy('car');
-  for (let i = 0; i < 6; i++) {
-    const short = members(s, f)
-      .filter((p) => p.status === 'active')
-      .map((p) => ({ p, gap: p.jobs.reduce((n, j) => n + (JOBS[j.kind].ongoing ? 1 : j.kind === 'takeover' ? 4 : 2), 0) - crewSize(s, p) }))
-      .sort((a, b) => b.gap - a.gap)[0];
-    if (!short || short.gap <= 0 || fam.cash < hoodPrice(s, f) + 250) break;
-    if (f === 'player' && !s.market.length) break;
-    buy('hood', short.p);
-  }
   while (fam.guns < gunHands(s, f) && fam.cash > gunPrice(s, f) + 300) buy('gun');
+  // Men: short of hands and able to pay, send someone to the nearest recruiting grounds (two at once if badly short).
+  const recruiter = runner(s, f, 'enforcement');
+  const out = recruiter.jobs.filter((j) => j.kind === 'recruit').length;
+  const gap = members(s, f)
+    .filter((p) => p.status === 'active')
+    .reduce((n, p) => n + Math.max(0, gapOf(s, p)), 0);
+  const want = gap <= 0 || fam.cash < hoodPrice(s, f) + 250 ? 0 : Math.min(MAX_RECRUITING, Math.ceil(gap / 6));
+  const grounds = near(
+    s.places.filter((c) => GROUNDS[c.kind] && !recruiter.jobs.some((j) => j.target === c.id)),
+    recruiter,
+  );
+  for (let i = 0; i < want - out && grounds[i]; i++) recruiter.jobs.unshift(blankJob(id(), 'recruit', grounds[i].id));
 
   // Standing orders for idle hoods: whoever runs Protection drums up business; everyone else watches the turf.
   // The dial jobs only where they help a fight we're in: on a block where we're going after their doors,
@@ -260,8 +261,9 @@ export function planFamily(s: GameState, f: FamilyId): void {
 
   for (const p of members(s, f)) p.idle = branchesOf(s, p).includes('protection') ? 'canvass' : 'patrol';
 
-  // Ongoing work first, then one-off jobs.
-  for (const p of members(s, f)) p.jobs.sort((a, b) => Number(!JOBS[a.kind].ongoing) - Number(!JOBS[b.kind].ongoing));
+  // Recruiting first (one man for a few days, or a short-handed family never grows), then ongoing work, then one-off jobs.
+  const rank = (k: JobKind) => (k === 'recruit' ? 0 : JOBS[k].ongoing ? 1 : 2);
+  for (const p of members(s, f)) p.jobs.sort((a, b) => rank(a.kind) - rank(b.kind));
   if (weekly) return;
   fam.grudge = false;
   fam.provoked = Math.max(0, fam.provoked - 1);

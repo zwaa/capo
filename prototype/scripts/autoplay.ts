@@ -1,10 +1,11 @@
 // Headless balance check: an AI plays the Russo side over many seeds.
 // Usage: npm run sim -- [games]   (CAPO_RANDOM=1 answers cards at random,
 // CAPO_NOLESSONS=1 plays without the tutorial lessons)
-import { planFamily } from '../src/sim/ai';
+import { gapOf, planFamily, shortest } from '../src/sim/ai';
 import {
   addJob,
   answer,
+  HIRE_MARGIN,
   assignBranch,
   bossAction,
   canAct,
@@ -18,7 +19,7 @@ import {
 import { currentLesson } from '../src/sim/lessons';
 import { rand } from '../src/sim/rng';
 import type { Branch, GameState } from '../src/sim/types';
-import { PROMOTE_XP, bossOf, crewSize, lieutenants, owned, protectedBy, rackets, runner, totalHoods } from '../src/sim/util';
+import { PROMOTE_XP, bossOf, members, crewSize, lieutenants, owned, protectedBy, rackets, runner, totalHoods } from '../src/sim/util';
 
 const PLAN: Branch[][] = [
   ['protection', 'enforcement'],
@@ -62,7 +63,22 @@ function manage(s: GameState): void {
     const spare = crewSize(s, boss) - 1;
     if (want > 0 && spare > 0) transferHoods(s, boss.id, l.id, Math.min(want, spare));
   }
+  // Then move spare hands from any crew with room to whoever is shortest (new men join whoever found them).
+  for (let i = 0; i < 20; i++) {
+    const short = shortest(s, 'player');
+    const donor = members(s, 'player')
+      .filter((p) => p.status === 'active' && p !== short && gapOf(s, p) < 0 && crewSize(s, p) > 0)
+      .sort((a, b) => gapOf(s, a) - gapOf(s, b))[0];
+    if (!short || !donor) break;
+    transferHoods(s, donor.id, short.id, 1);
+  }
 }
+
+/** How many more hands the family's lists want than its crews have, all told. */
+const familyGap = (s: GameState) =>
+  members(s, 'player')
+    .filter((p) => p.status === 'active')
+    .reduce((n, p) => n + gapOf(s, p), 0);
 
 export function autoplay(seed: number, verbose = false, random = false, lessons = true): GameState {
   const s = createGame(seed, undefined, lessons);
@@ -106,9 +122,14 @@ export function autoplay(seed: number, verbose = false, random = false, lessons 
         // Prefer the usual answers, but stop paying envelopes once they get greedy (they rise every time).
         const dear = (x: { id: string; label: string }) =>
           ['bribe', 'drink'].includes(x.id) && Number(/\$(\d+)/.exec(x.label)?.[1] ?? 0) > 300;
+        // Men looking for work: hire as the rival does, only while someone is short of hands and with money to spare.
+        const short = c.kind === 'recruits' && familyGap(s) > 0;
+        const affordable = (x: { label: string }) => Number(/\$(\d+)/.exec(x.label)?.[1] ?? 0) + HIRE_MARGIN <= s.families.player.cash;
         const o = random
           ? opts[Math.floor(rand(pick) * opts.length)]
-          : (opts.find((x) => prefs.includes(x.id) && !dear(x)) ?? opts.find((x) => !dear(x)) ?? opts[0]);
+          : c.kind === 'recruits'
+            ? (opts.find((x) => short && x.id.startsWith('take:') && affordable(x)) ?? opts.find((x) => x.id === 'none')!)
+            : (opts.find((x) => prefs.includes(x.id) && !dear(x)) ?? opts.find((x) => !dear(x)) ?? opts[0]);
         answer(s, c.id, o.id);
       }
     }

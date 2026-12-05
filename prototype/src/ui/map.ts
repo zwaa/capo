@@ -272,7 +272,7 @@ export class WardMap {
   state: GameState | null = null;
   onHover: (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => void = () => {};
   /** A click or tap on the map (b and p are null for an empty spot). */
-  onPick: (b: Building | null, p: Person | null, px: number, py: number) => void = () => {};
+  onPick: (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => void = () => {};
   /** The tile picked for orders, outlined on the map. */
   selected: Pos | null = null;
   /** The block around it, framed. */
@@ -290,7 +290,7 @@ export class WardMap {
     canvas.addEventListener('click', (e) => {
       if (this.dragged) return;
       const h = this.hit(e);
-      if (h) this.onPick(h.b, h.p, h.px, h.py);
+      if (h) this.onPick(h.b, h.p, h.px, h.py, h.place);
     });
     canvas.addEventListener(
       'wheel',

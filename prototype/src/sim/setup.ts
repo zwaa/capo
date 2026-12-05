@@ -1,7 +1,7 @@
 import { chance, int, pick, shuffle } from './rng';
 import type { RngHolder } from './rng';
 import type { Branch, Building, FamilyId, GameState, Hood, Job, JobKind, Person, Place, PlaceKind, Posture, Racket, Trait } from './types';
-import { BLOCK_H, BLOCK_W, BRANCHES, LIKED_MOOD, LT_CUT, STREET_NAMES, WARD_BLOCKS, allBlocks, dist, moodOf } from './util';
+import { BLOCK_H, BLOCK_W, BRANCHES, LT_CUT, STREET_NAMES, WARD_BLOCKS, dist } from './util';
 
 /** Four wards, two by two, each three blocks a side: roads every 4 tiles across and every 3 down. */
 export const WIDTH = 24;
@@ -25,7 +25,7 @@ const PLACES: { kind: PlaceKind; name: string; at: [number, number] }[] = [
   { kind: 'station', name: 'the Fourth Ward station house', at: [21, 16] },
   { kind: 'church', name: "St. Brendan's", at: [6, 13] },
   { kind: 'hospital', name: 'Mercy Hospital', at: [17, 10] },
-  { kind: 'docks', name: 'the West Docks', at: [2, 10] },
+  { kind: 'docks', name: 'the West Docks', at: [3, 8] },
   { kind: 'docks', name: 'the East Docks', at: [22, 11] },
   { kind: 'gym', name: "Kid Delaney's Gym", at: [14, 16] },
   { kind: 'railyard', name: 'the Lowell Street rail yard', at: [23, 4] },
@@ -267,7 +267,7 @@ export function makeHood(h: RngHolder, id: string, family: FamilyId, under: stri
 
 /**
  * Notable hoods: experienced, strong-willed, lieutenant material. The first
- * three turn up through the lessons; the rest can appear in the hiring hall.
+ * three turn up through the lessons; the rest can turn up when someone goes recruiting.
  */
 export const POOL: { name: string; nickname: string; s: [number, number, number, number]; traits: Trait[]; pitch: string }[] = [
   {
@@ -408,23 +408,6 @@ export function makePerson(
 }
 
 /** Three hoods looking for work this month (four with a recruiter, and better). */
-export function freshMarket(s: GameState): void {
-  const good = s.families.player.specialists.includes('recruiter');
-  // Blocks that like us send their sons: one liked block, one more hood; two, better ones.
-  const liked = allBlocks(s).filter((id) => moodOf(s, 'player', id).goodwill >= LIKED_MOOD).length;
-  const n = (good ? 4 : 3) + (liked >= 1 ? 1 : 0);
-  const bonus = (good ? 1 : 0) + (liked >= 2 ? 1 : 0);
-  s.market = [];
-  for (let i = 0; i < n; i++) s.market.push(makeHood(s, `h${s.nextId++}`, 'player', '', bonus));
-  // Now and then a notable turns up (when lessons aren't handing them out).
-  if (!s.lessons.on && chance(s, 0.2)) {
-    const free = POOL.map((_, i) => i).filter(
-      (i) => !s.hoods.some((h) => h.name === POOL[i].name) && !s.people.some((p) => p.name === POOL[i].name),
-    );
-    if (free.length) s.market.push(notableHood(pick(s, free), `h${s.nextId++}`, 'player', ''));
-  }
-}
-
 const allTo = (id: string) => Object.fromEntries(BRANCHES.map((b) => [b.id, id])) as Record<Branch, string>;
 
 export function newGame(seed: number, bossName = 'Nico Russo'): GameState {

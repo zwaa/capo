@@ -9,6 +9,7 @@ export type Status = 'active' | 'wounded' | 'jailed' | 'dead' | 'defected';
 export type Branch = 'protection' | 'enforcement' | 'acquisitions' | 'fronts' | 'speakeasies' | 'gambling' | 'bootlegging' | 'police';
 
 export type JobKind =
+  | 'recruit'
   | 'collect'
   | 'signup'
   | 'block'
@@ -245,7 +246,8 @@ export type CardKind =
   | 'reporter'
   | 'beatcop'
   | 'sitdown'
-  | 'grudge';
+  | 'grudge'
+  | 'recruits';
 
 export interface Card {
   id: number;
@@ -385,6 +387,7 @@ export interface GameState {
   people: Person[];
   hoods: Hood[];
   /** This month's hiring hall: hoods looking for work. */
+  /** Men just met on a recruiting job, waiting for the boss's answer (cleared once it's given). */
   market: Hood[];
   families: Record<FamilyId, Family>;
   news: NewsItem[];
