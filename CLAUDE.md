@@ -71,6 +71,7 @@ look at it in the browser (desktop and phone width) or say that you didn't.
   stops at each week's end for orders (`stepDay` returns `'week'`, `startWeek` carries on). Money settles weekly
   (`settleWeek`; prices are per week); mood, heat cooling and patience at month end (`settleMonth`). Any day can raise a **card** (a decision) that pauses it. Monthly odds in the AI are scaled when it plans weekly.
   Big events offer a **Change of Plans**; orders reach lieutenants by telephone at once or by runner later.
+- **Travel is by path.** The river can only be crossed at a bridge, so how long a walk takes is `travel()` (and a step is `stepTo()`) in `util.ts`, not `dist()`; `dist()` is for "within N tiles" checks like turf. Civic places live in `s.places`, not `s.buildings`.
 - People: the boss and lieutenants run branches; **hoods** are named, with stats and experience, and work
   in crews. Lieutenants are only ever promoted from hoods.
 - **Hays Code presentation:** violence and vice are in the game but happen off screen. Show aftermath,

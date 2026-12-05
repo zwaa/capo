@@ -25,8 +25,6 @@ import {
   startMonth,
   startWeek,
   stepDay,
-  hireHood,
-  hoodCost,
   moveHood,
 } from '../sim/engine';
 import type { BossAction, JobPlan, Purchase } from '../sim/engine';
@@ -48,6 +46,8 @@ import type {
   SpecialistKind,
   Stance,
   Mood,
+  FigureRole,
+  Place,
 } from '../sim/types';
 import {
   BRANCHES,
@@ -112,6 +112,9 @@ import {
   RIVALS,
   isRival,
   outfit,
+  GROUNDS,
+  travel,
+  LIKED_MOOD,
 } from '../sim/util';
 import { HEAT_SCALE, INCOME_SCALE, MAP_MODES, MOOD_SCALE, WEALTH_SCALE, WardMap, incomeLabel, moodStep, shortfall } from './map';
 import type { Step } from './map';
@@ -120,7 +123,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v18';
+const SAVE_KEY = 'capo-slice-v20';
 /** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
 const SPEEDS = [0, 6000, 2000, 700];
 
@@ -194,7 +197,7 @@ function setMode(m: MapMode): void {
 const tip = document.getElementById('tip')!;
 const pickEl = document.getElementById('pick')!;
 /** What's picked on the map (for the orders menu), and where the click was. */
-let picked: { b: Building | null; p: Person | null; px: number; py: number } | null = null;
+let picked: { b: Building | null; p: Person | null; px: number; py: number; place?: Place | null } | null = null;
 const map = new WardMap(document.getElementById('map') as HTMLCanvasElement);
 try {
   const m = localStorage.getItem(MODE_KEY);
@@ -474,7 +477,7 @@ function personCard(p: Person, inRow = false): string {
     : '';
   const crew = crewOf(s, p);
   const hoods = `<div class="crew"><h4 class="sub">${esc(p.role === 'boss' ? 'Your crew' : `${first(p)}'s crew`)} (${crew.length})</h4>
-    ${crew.map(hoodRow).join('') || `<p class="hint">${p.role === 'boss' ? 'Nobody. Take someone on from the hiring hall below.' : `Nobody yet. Move hoods across from ${esc(first(boss))}'s crew.`}</p>`}
+    ${crew.map(hoodRow).join('') || `<p class="hint">${p.role === 'boss' ? 'Nobody. Send someone to recruit: see Finding men below.' : `Nobody yet. Move hoods across from ${esc(first(boss))}'s crew.`}</p>`}
   </div>`;
   return `<div class="lt ${p.status === 'active' ? '' : 'out'} ${p.role === 'boss' ? 'boss' : ''}">
     ${
@@ -587,29 +590,30 @@ function branchEditor(p: Person): string {
   </div>`;
 }
 
-/** The hiring hall: hoods looking for work this month. */
-function hiringHall(): string {
-  const fam = s.families.player;
+/** Finding men: the recruiting grounds, who turns up at each, and how the block there feels about us. */
+function findingMen(): string {
   const hoods = totalHoods(s, 'player');
-  // Whose crew a new hood joins: the boss's, or any lieutenant's who is free to take him.
-  const crews = members(s, 'player')
-    .filter((m) => m.status !== 'dead')
-    .map((m) => `<option value="${m.id}">${esc(m.role === 'boss' ? `${first(m)}'s crew (you)` : `${first(m)}'s crew`)}</option>`)
-    .join('');
-  const hall = s.market
-    .map((h) => {
-      const cost = hoodCost(s, h);
-      return `<div class="hood hire">
-        <div class="hn"><b>${esc(hoodLabel(h))}</b><small>${statLine(h)}${h.traits.map((t) => ` · ${TRAIT[t]}`).join('')}</small><small class="bio">${esc(h.bio)}</small></div>
-        <div class="hx">${xpPips(h)}</div>
-        <div class="hc"><select id="hire-to-${h.id}" aria-label="Whose crew ${esc(hoodFirst(h))} joins">${crews}</select><button class="small" data-hire="${h.id}" ${fam.cash < cost ? 'disabled title="Not enough cash"' : ''}>Take on (${money(cost)})</button></div>
-      </div>`;
+  const boss = bossOf(s, 'player');
+  const out = members(s, 'player').flatMap((m) => m.jobs.filter((j) => j.kind === 'recruit' && !j.done).map((j) => j.target));
+  const rows = s.places
+    .filter((c) => GROUNDS[c.kind])
+    .sort((a, b) => travel(s, a, { x: boss.homeX, y: boss.homeY }) - travel(s, b, { x: boss.homeX, y: boss.homeY }))
+    .map((c) => {
+      const m = moodOf(s, 'player', blockId(c));
+      const feel =
+        m.goodwill >= LIKED_MOOD ? 'likes us: more men, and better' : m.fear >= 30 && m.goodwill < 10 ? 'fears us: fewer men' : 'neutral';
+      const walk = travel(s, c, { x: boss.homeX, y: boss.homeY });
+      return `<div class="supply"><span><b>${esc(cap(c.name))}</b><small>${esc(GROUNDS[c.kind]!.who)} · ${walk} days' walk · the block ${esc(feel)}</small></span>${
+        out.includes(c.id) ? '<span class="chip ok">Someone is there</span>' : ''
+      }</div>`;
     })
     .join('');
   return `<section>
-    <h3>Looking for work</h3>
-    <p class="hint">New faces each month${has(s, 'player', 'recruiter') ? ', found by your recruiter' : ''}. Choose whose crew they join. ${hoods} on the books, ${money(WAGE)} a week each.</p>
-    ${hall || '<p class="hint">Nobody this month.</p>'}
+    <h3>Finding men</h3>
+    <p class="hint">Nobody walks in off the street. Give someone a <b>Recruit</b> job (Enforcement), or click a ground on the map: after a few days asking around you meet a few men (two as a rule) and take on any of them${
+      has(s, 'player', 'recruiter') ? ' (your recruiter brings one more, and better)' : ''
+    }. ${hoods} on the books, ${money(WAGE)} a week each.</p>
+    ${rows}
   </section>`;
 }
 
@@ -725,7 +729,7 @@ function tabBody(): string {
         <section><div class="tab-head"><h2>Orders for ${esc(weekName(s))}</h2></div>
           <p class="hint">Each person works down their own list, top first. Click someone to see and change their jobs.</p>
           <div class="rows">${ours.map((p) => personRow(p, ours.length === 1)).join('')}</div></section>
-        ${hiringHall()}`;
+        ${findingMen()}`;
     }
     case 'streets':
       return peoplePanel();
@@ -866,6 +870,7 @@ const KIND: Record<Card['kind'], string> = {
   beatcop: 'A private word',
   sitdown: 'A message',
   grudge: 'From the street',
+  recruits: 'Men looking for work',
 };
 
 function renderCard(c: Card): string {
@@ -1191,12 +1196,6 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (d.hire) {
-    const to = (document.getElementById(`hire-to-${d.hire}`) as HTMLSelectElement | null)?.value;
-    note = hireHood(s, 'player', d.hire, to) ?? '';
-    return render();
-  }
-
   if (d.buy) {
     note = purchase(s, 'player', d.buy as Purchase) ?? '';
     return render();
@@ -1312,12 +1311,49 @@ document.addEventListener('keydown', (e) => {
   schedule();
 });
 
-map.onHover = (b: Building | null, p: Person | null, px: number, py: number) => {
-  if ((!b && !p) || picked) {
+/** A civic place's name, ward and use, for the hover card and the orders menu. */
+function placeInfo(c: Place): string {
+  const ground = GROUNDS[c.kind];
+  return `<b>${esc(cap(c.name))}</b>${esc(wardName(wardOf(s, c)))}<br>${esc(placeUse(c))}${
+    ground ? `<br><span class="turf near">Recruiting ground: ${esc(ground.who)}</span>` : ''
+  }`;
+}
+
+/** What a civic place is for, on hover. */
+function placeUse(c: Place): string {
+  const fig = (role: FigureRole) => s.figures.find((x) => x.role === role)?.name ?? 'nobody just now';
+  switch (c.kind) {
+    case 'precinct':
+      return `${fig('captain')}'s office. His envelope keeps raids down across the city.`;
+    case 'station':
+      return 'The beat works out of here. Rackets within three streets of a station house are raided half as often again.';
+    case 'courthouse':
+      return 'Trials and bail. Men walk out of here looking for work; taking one on adds a little heat.';
+    case 'cityhall':
+      return 'The aldermen. Nothing to do here yet.';
+    case 'newspaper':
+      return `${fig('reporter')} works here.`;
+    case 'church':
+      return 'Charity on blocks within four streets goes through the church: half as much goodwill again. The parish sends loyal men.';
+    case 'hospital':
+      return 'Crews whose lieutenant lives within six streets can be back on their feet in a week, not a month.';
+    case 'docks':
+      return 'Liquor and dockhands. Strong backs looking for work.';
+    case 'gym':
+      return 'Fighters between bouts, and boys who want to be.';
+    case 'railyard':
+      return 'Drivers and brakemen: steady hands and steady nerve.';
+    default:
+      return 'Nothing to do here yet.';
+  }
+}
+
+map.onHover = (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => {
+  if ((!b && !p && !place) || picked) {
     tip.hidden = true;
     return;
   }
-  tip.innerHTML = describe(b, p);
+  tip.innerHTML = place && !p ? placeInfo(place) : describe(b, p);
   tip.hidden = false;
   const wrap = tip.parentElement!.getBoundingClientRect();
   tip.style.left = `${Math.max(4, Math.min(px + 14, wrap.width - 250))}px`;
@@ -1332,6 +1368,7 @@ const ORDER_VERB: Partial<Record<JobKind, string>> = {
   charity: 'Charity on this block',
   intimidate: 'Put the fear into this block',
   badmouth: 'Bad-mouth the rivals here',
+  recruit: 'Recruit here',
   block: 'Sign up the whole block',
   guard: 'Guard it',
   warn: 'Warn them',
@@ -1357,12 +1394,13 @@ function closePick(): void {
 /** Info about what was clicked, plus the orders that make sense there (between months only). */
 function renderPick(): void {
   if (!picked) return;
-  const { b, p, px, py } = picked;
-  let html = `<button class="ic close" data-act="pick-close" aria-label="Close">✕</button><div class="pick-info">${describe(b, p)}</div>`;
+  const { b, p, px, py, place } = picked;
+  const info = place && !b && !p ? placeInfo(place) : describe(b, p);
+  let html = `<button class="ic close" data-act="pick-close" aria-label="Close">✕</button><div class="pick-info">${info}</div>`;
   const blk = b ? blockId(b) : null;
   if (phase === 'orders') {
     // The place, the owner behind it (a shop), and whoever was clicked (anyone but the boss).
-    const ids = [b?.id, b && !isHome(b) ? `own:${b.id}` : undefined, p && p.role !== 'boss' ? p.id : undefined].filter(
+    const ids = [b?.id, b && !isHome(b) ? `own:${b.id}` : undefined, p && p.role !== 'boss' ? p.id : undefined, place?.id].filter(
       (x): x is string => !!x,
     );
     const orders = ids.flatMap((id) => ordersFor(s, id));
@@ -1512,10 +1550,10 @@ function orderRows(orders: ReturnType<typeof ordersFor>): string {
     .join('')}</div>`;
 }
 
-map.onPick = (b: Building | null, p: Person | null, px: number, py: number) => {
-  if (!b && !p) return closePick();
+map.onPick = (b: Building | null, p: Person | null, px: number, py: number, place?: Place | null) => {
+  if (!b && !p && !place) return closePick();
   tip.hidden = true;
-  picked = { b, p, px, py };
+  picked = { b, p, px, py, place };
   map.selected = b ?? p;
   map.selectedBlock = b ? blockId(b) : null;
   renderPick();

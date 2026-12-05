@@ -13,6 +13,8 @@ import type {
   Stance,
   Figure,
   FigureRole,
+  Place,
+  PlaceKind,
 } from './types';
 
 export const MONTHS = [
@@ -81,6 +83,101 @@ export const foesOf = (f: FamilyId): FamilyId[] => (f === 'player' ? RIVALS : ['
 /** What our people call an outfit: its boss's surname. */
 export const outfit = (s: GameState, f: FamilyId) => s.families[f].short;
 export const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+// ---------------------------------------------------------------- the river
+
+/**
+ * The river runs along the road between the north and south wards, west to the middle of the city,
+ * jogs south down the middle road for a block, and runs on east a block lower. Two bridges cross it.
+ * (Fixed for now; it could be drawn afresh each game later.)
+ */
+const RIVER_WEST_ROW = 9;
+const RIVER_EAST_ROW = 12;
+const RIVER_COL = 12;
+export const BRIDGES: { x: number; y: number; name: string }[] = [
+  { x: 8, y: RIVER_WEST_ROW, name: 'the Wexford Street bridge' },
+  { x: 16, y: RIVER_EAST_ROW, name: 'the Pike Street bridge' },
+];
+export const isBridge = (x: number, y: number) => BRIDGES.some((b) => b.x === x && b.y === y);
+/** River tiles, bridges included. */
+export const isRiver = (x: number, y: number) =>
+  (y === RIVER_WEST_ROW && x <= RIVER_COL) ||
+  (x === RIVER_COL && y >= RIVER_WEST_ROW && y <= RIVER_EAST_ROW) ||
+  (y === RIVER_EAST_ROW && x >= RIVER_COL);
+/** Which side of the river a dry tile is on. */
+export const southBank = (x: number, y: number) => (x < RIVER_COL ? y > RIVER_WEST_ROW : y > RIVER_EAST_ROW);
+const passable = (x: number, y: number) => !isRiver(x, y) || isBridge(x, y);
+
+/** Days on foot from everywhere to one spot, by the shortest way round (over a bridge if need be). Cached: the city's shape doesn't change. */
+const fields = new Map<string, Int16Array>();
+function field(s: GameState, to: { x: number; y: number }): Int16Array {
+  const key = `${s.width}x${s.height}:${to.x},${to.y}`;
+  const hit = fields.get(key);
+  if (hit) return hit;
+  const W = s.width;
+  const f = new Int16Array(W * s.height).fill(-1);
+  const q = [to.y * W + to.x];
+  f[q[0]] = 0;
+  for (let i = 0; i < q.length; i++) {
+    const x = q[i] % W;
+    const y = Math.floor(q[i] / W);
+    for (const [nx, ny] of [
+      [x + 1, y],
+      [x - 1, y],
+      [x, y + 1],
+      [x, y - 1],
+    ]) {
+      if (nx < 0 || ny < 0 || nx >= W || ny >= s.height || f[ny * W + nx] >= 0 || !passable(nx, ny)) continue;
+      f[ny * W + nx] = f[q[i]] + 1;
+      q.push(ny * W + nx);
+    }
+  }
+  fields.set(key, f);
+  return f;
+}
+/** How far apart two places are on foot: the way round, over a bridge if the river's between them. */
+export function travel(s: GameState, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const d = field(s, b)[a.y * s.width + a.x];
+  return d >= 0 ? d : dist(a, b);
+}
+/** One step from a towards b along the shortest way (across first, then up or down, as people did before the river). */
+export function stepTo(s: GameState, a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number } {
+  if (a.x === b.x && a.y === b.y) return a;
+  const f = field(s, b);
+  const here = f[a.y * s.width + a.x];
+  const sx = Math.sign(b.x - a.x);
+  const sy = Math.sign(b.y - a.y);
+  const tries = [
+    { x: a.x + sx, y: a.y },
+    { x: a.x, y: a.y + sy },
+    { x: a.x + 1, y: a.y },
+    { x: a.x - 1, y: a.y },
+    { x: a.x, y: a.y + 1 },
+    { x: a.x, y: a.y - 1 },
+  ].filter((p) => (p.x !== a.x || p.y !== a.y) && p.x >= 0 && p.y >= 0 && p.x < s.width && p.y < s.height);
+  if (here > 0) for (const p of tries) if (f[p.y * s.width + p.x] === here - 1) return p;
+  // Somewhere the paths don't reach (shouldn't happen): straight there, as before.
+  return sx ? { x: a.x + sx, y: a.y } : { x: a.x, y: a.y + sy };
+}
+
+/** Recruiting grounds: who turns up there. */
+export const GROUNDS: Partial<Record<PlaceKind, { who: string }>> = {
+  docks: { who: 'dockhands: muscle' },
+  gym: { who: 'fighters: muscle and nerve' },
+  church: { who: 'parish boys: loyal, and they can talk' },
+  railyard: { who: 'drivers and brakemen: nerve' },
+  courthouse: { who: 'men out of the cells: seasoned, and known to the police' },
+};
+export const place = (s: GameState, id: string | null) => (id ? s.places.find((c) => c.id === id) : undefined);
+
+/** The civic place of a kind nearest a spot (or the first, with no spot). */
+export function placeOf(s: GameState, kind: PlaceKind, near?: { x: number; y: number }): Place | undefined {
+  const xs = s.places.filter((p) => p.kind === kind);
+  return near ? xs.sort((a, b) => travel(s, a, near) - travel(s, b, near))[0] : xs[0];
+}
+/** Whether a spot is within reach of a civic place of a kind. */
+export const nearPlace = (s: GameState, kind: PlaceKind, at: { x: number; y: number }, reach: number) =>
+  s.places.some((p) => p.kind === kind && travel(s, p, at) <= reach);
 
 export const building = (s: GameState, id: string | null) => (id ? s.buildings.find((b) => b.id === id) : undefined);
 export const person = (s: GameState, id: string | null) => (id ? s.people.find((p) => p.id === id) : undefined);
@@ -284,7 +381,7 @@ export const label = (p: Person) => `${first(p)} "${p.nickname}" ${p.name.split(
 
 export const BRANCHES: { id: Branch; area: string; label: string; stat: 'muscle' | 'brains' | 'charm'; blurb: string }[] = [
   { id: 'protection', area: 'Muscle', label: 'Protection', stat: 'muscle', blurb: 'Sign up shops and collect from them' },
-  { id: 'enforcement', area: 'Muscle', label: 'Enforcement', stat: 'muscle', blurb: 'Guard what we have, hit back, hit first' },
+  { id: 'enforcement', area: 'Muscle', label: 'Enforcement', stat: 'muscle', blurb: 'Find men, guard what we have, hit back, hit first' },
   { id: 'acquisitions', area: 'Property', label: 'Acquisitions', stat: 'brains', blurb: 'Buy buildings, or take them' },
   { id: 'fronts', area: 'Property', label: 'Fronts', stat: 'brains', blurb: 'Fit out back rooms, put in telephones' },
   { id: 'speakeasies', area: 'Vice', label: 'Speakeasies', stat: 'charm', blurb: 'Run the bars' },
@@ -309,7 +406,8 @@ export type TargetRule =
   | 'phone'
   | 'beat'
   | 'area'
-  | 'foeArea';
+  | 'foeArea'
+  | 'ground';
 
 export interface JobInfo {
   branch: Branch;
@@ -326,6 +424,18 @@ export interface JobInfo {
 }
 
 export const JOBS: Record<JobKind, JobInfo> = {
+  recruit: {
+    branch: 'enforcement',
+    label: 'Recruit',
+    verb: 'Looking for men at',
+    target: 'ground',
+    ongoing: false,
+    car: false,
+    work: 3,
+    risky: false,
+    stat: 'charm',
+    hint: 'One hood asks around a recruiting ground for a few days, then you meet a few men (two as a rule) and take on any of them, or nobody. Where you look shapes who turns up; a block that likes us sends more, and better.',
+  },
   collect: {
     branch: 'protection',
     label: 'Collect protection',
@@ -615,6 +725,8 @@ export function targets(s: GameState, f: FamilyId, kind: JobKind): { id: string;
       return s.buildings.filter((b) => b.owner === f && !b.telephone).map((b) => bl(b));
     case 'beat':
       return allBlocks(s).map((id) => ({ id, label: `${cap(blockName(s, id))} (heat ${s.blockHeat[id] ?? 0})` }));
+    case 'ground':
+      return s.places.filter((c) => GROUNDS[c.kind]).map((c) => ({ id: c.id, label: `${cap(c.name)} (${GROUNDS[c.kind]!.who})` }));
     case 'area':
       return allBlocks(s).map((id) => {
         const m = moodOf(s, f, id);
@@ -794,7 +906,7 @@ export function targetName(s: GameState, id: string): string {
   if (h) return hoodLabel(h);
   if (id.startsWith('fig:')) return figure(s, id.slice(4) as FigureRole)?.name ?? '?';
   if (id.startsWith('own:')) return `the owner of ${building(s, id.slice(4))?.name ?? '?'}`;
-  return building(s, id)?.name ?? '?';
+  return building(s, id)?.name ?? s.places.find((c) => c.id === id)?.name ?? '?';
 }
 
 export const figure = (s: GameState, role: FigureRole): Figure | undefined => s.figures.find((x) => x.role === role);

@@ -2,24 +2,15 @@
 // branches they hold. Hoods and cars are handed out from the top of each list.
 // A month runs day by day; any day can raise a Card the player must answer.
 
-import { planFamily } from './ai';
+import { planFamily, shortest } from './ai';
 import { brief } from './brief';
 import { advanceLessons } from './lessons';
 import { chance, int, pick, rand } from './rng';
-import {
-  NICKS,
-  OFFICIAL_NAMES,
-  POOL,
-  REPORTERS,
-  blankJob,
-  freshMarket,
-  makeHood,
-  makePerson,
-  newGame,
-  notableHood,
-  streetOf,
-} from './setup';
+import { NICKS, OFFICIAL_NAMES, POOL, REPORTERS, blankJob, makeHood, makePerson, newGame, notableHood, streetOf } from './setup';
 import type {
+  Place,
+  PlaceKind,
+  Trait,
   Branch,
   Building,
   Card,
@@ -87,6 +78,12 @@ import {
   monthName,
   FAMILIES,
   RIVALS,
+  nearPlace,
+  place,
+  placeOf,
+  LIKED_MOOD,
+  stepTo,
+  travel,
   foesOf,
   isRival,
   outfit,
@@ -463,6 +460,128 @@ export function transferHoods(s: GameState, fromId: string, toId: string, n = 1)
   for (const h of ready(s, a).slice(0, n)) moveHood(s, h.id, toId);
 }
 
+// ---------------------------------------------------------------- recruiting
+
+/** A recruiter whose charm reaches this brings one more man to meet. */
+/** Men met on a recruiting trip: this many to start, at most this many. */
+const RECRUIT_BASE = 2;
+const RECRUIT_MOST = 4;
+const RECRUIT_CHARM = 6;
+/** A block that fears us this much and likes us this little sends fewer men, and shiftier. */
+const RECRUIT_FEARED = 30;
+const RECRUIT_SOUR = 10;
+/** Chance (with lessons off) that one of the men met is a notable: lieutenant material. */
+const RECRUIT_NOTABLE = 0.2;
+/** Heat for taking on a man the police know. */
+const KNOWN_HEAT = 4;
+
+/** How each ground shapes the men who turn up there. */
+const GROUND_MEN: Partial<Record<PlaceKind, (h: Hood) => void>> = {
+  docks: (h) => (h.muscle = Math.min(9, h.muscle + 2)),
+  gym: (h) => {
+    h.muscle = Math.min(9, h.muscle + 1);
+    h.nerve = Math.min(9, h.nerve + 1);
+  },
+  church: (h) => {
+    h.loyalty = Math.min(95, h.loyalty + 15);
+    h.charm = Math.min(9, h.charm + 1);
+    if (!h.traits.includes('loyal')) h.traits = (['loyal'] as Trait[]).concat(h.traits).slice(0, 2);
+  },
+  railyard: (h) => (h.nerve = Math.min(9, h.nerve + 2)),
+  courthouse: (h) => {
+    h.xp += 2;
+    h.muscle = Math.min(9, h.muscle + 1);
+    h.nerve = Math.min(9, h.nerve + 1);
+  },
+};
+
+/**
+ * Who turns up when someone works a recruiting ground: two men as a rule, one to four. The ground shapes them;
+ * a block that likes us sends more and better, one that fears and dislikes us fewer and shiftier;
+ * a charming recruiter and a recruiter specialist each bring one more.
+ */
+export function recruits(s: GameState, f: FamilyId, ground: Place, charm: number): Hood[] {
+  const m = moodOf(s, f, blockId(ground));
+  const liked = m.goodwill >= LIKED_MOOD;
+  const sour = m.fear >= RECRUIT_FEARED && m.goodwill < RECRUIT_SOUR;
+  const good = has(s, f, 'recruiter');
+  const n = Math.max(
+    1,
+    Math.min(RECRUIT_MOST, RECRUIT_BASE + (liked ? 1 : 0) + (charm >= RECRUIT_CHARM ? 1 : 0) + (good ? 1 : 0) - (sour ? 1 : 0)),
+  );
+  const men: Hood[] = [];
+  // Two Dimes on one card reads as a bug: names and nicknames already in town are passed over.
+  const known = [...s.hoods, ...s.people];
+  const taken = (h: Hood) =>
+    [...known, ...men].some(
+      (x) => x.name === h.name || (h.nickname && x.nickname === h.nickname) || x.name.split(' ')[1] === h.name.split(' ')[1],
+    );
+  for (let i = 0; i < n; i++) {
+    let h = makeHood(s, `h${s.nextId++}`, f, '', (good ? 1 : 0) + (liked ? 1 : 0));
+    for (let tries = 0; tries < 6 && taken(h); tries++) h = makeHood(s, h.id, f, '', (good ? 1 : 0) + (liked ? 1 : 0));
+    GROUND_MEN[ground.kind]?.(h);
+    if (sour) h.loyalty = Math.max(20, h.loyalty - 10);
+    men.push(h);
+  }
+  // Now and then someone with a reputation is among them (the lessons hand those out while they're on).
+  if (f === 'player' && !s.lessons.on && chance(s, RECRUIT_NOTABLE)) {
+    const free = POOL.map((_, i) => i).filter(
+      (i) => !s.hoods.some((h) => h.name === POOL[i].name) && !s.people.some((p) => p.name === POOL[i].name),
+    );
+    if (free.length) men[men.length - 1] = notableHood(pick(s, free), `h${s.nextId++}`, f, '');
+  }
+  return men.sort((a, b) => hoodWorth(b) - hoodWorth(a));
+}
+const hoodWorth = (h: Hood) => h.muscle + h.brains + h.nerve + h.charm + h.xp;
+
+/** The recruiting job is done: meet the men. We choose on a card; a rival takes on whoever it can afford, best first, while someone is short of hands. */
+function meet(s: GameState, p: Person, ground: Place, charm: number): void {
+  const f = p.family;
+  const men = recruits(s, f, ground, charm);
+  if (f !== 'player') {
+    for (const h of men) {
+      // Only while someone is short of hands: wages are weekly, forever.
+      const short = shortest(s, f);
+      if (!short || s.families[f].cash < hoodCost(s, h) + HIRE_MARGIN) continue;
+      spend(s, f, hoodCost(s, h), `Took on ${h.name}`);
+      h.under = short.id;
+      s.hoods.push(h);
+      log(s, `${first(p)} took on ${h.name} at ${ground.name}.`, f);
+    }
+    allocate(s, f);
+    return;
+  }
+  s.market = men;
+  menCard(s, p, ground, true);
+}
+
+/** The men met at a ground, on a card: take on any of them, one at a time (the card comes back with the rest), or nobody more. */
+function menCard(s: GameState, p: Person, ground: Place, first_: boolean): void {
+  const men = s.market;
+  const known = ground.kind === 'courthouse';
+  const who = p.role === 'boss' ? 'your' : `${first(p)}'s`;
+  card(s, {
+    kind: 'recruits',
+    title: first_ ? `${men.length === 1 ? 'One man' : `${men.length} men`} at ${ground.name}` : `Anyone else from ${ground.name}?`,
+    text: first_
+      ? `${first(p)} asked around ${ground.name} and found ${men.length === 1 ? 'one man' : `${men.length} men`} worth meeting. Take on any of them: each joins ${who} crew${known ? '. The police know these men: heat +' + KNOWN_HEAT + ' each' : ''}.`
+      : `${men.length === 1 ? 'One is' : `${men.length} are`} still waiting.`,
+    options: [
+      ...men.map((h) => ({
+        id: `take:${h.id}`,
+        label: `Take on ${hoodLabel(h)} ($${hoodCost(s, h)})`,
+        hint: `Muscle ${h.muscle}, brains ${h.brains}, nerve ${h.nerve}, charm ${h.charm}${h.traits.length ? ` · ${h.traits.join(', ')}` : ''}. ${h.bio}`,
+        disabled: s.families.player.cash < hoodCost(s, h),
+      })),
+      { id: 'none', label: first_ ? 'Nobody' : "That's all", hint: 'Send the rest home. Ask again another week.' },
+    ],
+    ctx: { p: p.id, ground: ground.id },
+    focus: ground,
+  });
+}
+/** A rival takes a man on only with this much to spare. */
+export const HIRE_MARGIN = 250;
+
 /** What a hood off the market costs. Notables cost more. */
 export function hoodCost(s: GameState, h: Hood): number {
   return POOL.some((p) => p.name === h.name) ? 200 : hoodPrice(s, h.family);
@@ -690,6 +809,7 @@ export function needFor(s: GameState, f: FamilyId, j: Job, p: Person): number {
     case 'block':
       n = 2;
       break;
+    case 'recruit':
     case 'charity':
     case 'badmouth':
     case 'warn':
@@ -949,14 +1069,14 @@ export function forecast(s: GameState, p: Person): { jobs: Record<string, JobPla
       length = 0;
       const doors = blockOpen(s, j.target);
       while (doors.length) {
-        doors.sort((a, b) => dist(a, at) - dist(b, at));
+        doors.sort((a, b) => travel(s, a, at) - travel(s, b, at));
         const d = doors.shift()!;
-        length += Math.ceil(dist(d, at) / speedOf(j)) + doorDays(s, p, j, d);
+        length += Math.ceil(travel(s, d, at) / speedOf(j)) + doorDays(s, p, j, d);
         at = d;
       }
       length = Math.max(1, length);
     } else {
-      const there = Math.ceil(dist(home, targetPos(s, j)) / speedOf(j));
+      const there = Math.ceil(travel(s, home, targetPos(s, j)) / speedOf(j));
       length = Math.max(0, there - 1) + workDays(s, p, j);
     }
     const end = begin + length;
@@ -1003,7 +1123,7 @@ function schedule(s: GameState): void {
   for (const r of RIVALS.flatMap((f) => active(s, f))) {
     for (const j of r.jobs) {
       if (JOBS[j.kind].ongoing || j.stalled || !targetsPlayer(s, j)) continue;
-      const eta = Math.ceil(dist(r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
+      const eta = Math.ceil(travel(s, r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
       // A block that likes us talks: the more goodwill, the likelier the warning.
       const talk = moodOf(s, 'player', blockId(targetPos(s, j))).goodwill / 200;
       if (eta > 3 && chance(s, 0.4 + talk + (r.traits.includes('looselips') ? 0.3 : 0)))
@@ -1026,7 +1146,7 @@ function targetPos(s: GameState, j: Job): { x: number; y: number } {
   if (isBlockId(j.target)) return (j.kind === 'block' && nextDoor(s, j)) || blockCentre(s, j.target);
   const h = hood(s, j.target);
   if (h) return person(s, h.under) ?? { x: j.x, y: j.y };
-  return building(s, j.target) ?? person(s, j.target) ?? { x: j.x, y: j.y };
+  return building(s, j.target) ?? person(s, j.target) ?? place(s, j.target) ?? { x: j.x, y: j.y };
 }
 
 /** The nearest door on a block job's block still worth knocking on. */
@@ -1102,8 +1222,9 @@ export function stepDay(s: GameState): StepResult {
       const t = targetPos(s, j);
       const speed = j.car ? (has(s, p.family, 'mechanic') ? 3 : 2) : 1;
       for (let i = 0; i < speed && (j.x !== t.x || j.y !== t.y); i++) {
-        if (j.x !== t.x) j.x += Math.sign(t.x - j.x);
-        else j.y += Math.sign(t.y - j.y);
+        const next = stepTo(s, j, t);
+        j.x = next.x;
+        j.y = next.y;
       }
       if (!lead) lead = j;
       if (j.x === t.x && j.y === t.y) {
@@ -1119,8 +1240,9 @@ export function stepDay(s: GameState): StepResult {
     // The runner rides with their most important job, or goes home.
     const goal = lead && !lead.done ? { x: lead.x, y: lead.y } : { x: p.homeX, y: p.homeY };
     for (let i = 0; i < 2 && (p.x !== goal.x || p.y !== goal.y); i++) {
-      if (p.x !== goal.x) p.x += Math.sign(goal.x - p.x);
-      else p.y += Math.sign(goal.y - p.y);
+      const next = stepTo(s, p, goal);
+      p.x = next.x;
+      p.y = next.y;
     }
     if (run.queue.length) break;
   }
@@ -1184,6 +1306,10 @@ function personality(s: GameState, p: Person, j: Job): void {
   }
 }
 
+/** Rackets within this walk of a station house are raided this many times as often. */
+const STATION_REACH = 3;
+const STATION_RAIDS = 1.5;
+
 function raids(s: GameState): void {
   for (const b of s.buildings) {
     if (!b.owner || !b.racket || b.raided) continue;
@@ -1191,7 +1317,9 @@ function raids(s: GameState): void {
     const paid = (fam.captain ? 0.5 : 1) * (beatPaid(s, b.owner, blockId(b)) ? 0.5 : 1);
     // Residents who like the family don't talk to the police.
     const quiet = 1 - moodOf(s, b.owner, blockId(b)).goodwill / 200;
-    if (!chance(s, (heatAt(s, b) / RAID_ODDS) * paid * quiet)) continue;
+    // Raids set out from the ward's station house: a racket round the corner from one is easy pickings.
+    const station = nearPlace(s, 'station', b, STATION_REACH) ? STATION_RAIDS : 1;
+    if (!chance(s, (heatAt(s, b) / RAID_ODDS) * paid * quiet * station)) continue;
     b.raided = true;
     s.stats.raids += b.owner === 'player' ? 1 : 0;
     addHeat(s, b.owner, -5, `Raid on ${b.name} let off steam`, b);
@@ -1653,6 +1781,11 @@ function complete(s: GameState, p: Person, j: Job): void {
   const name = first(p);
   j.done = true;
   switch (j.kind) {
+    case 'recruit': {
+      const ground = place(s, j.target);
+      if (ground) meet(s, p, ground, squadStat(s, j, 'charm'));
+      return;
+    }
     case 'signup': {
       if (!b || b.owner || b.protectedBy === f) return;
       if (b.protectedBy) return lean(s, p, j, b);
@@ -1690,7 +1823,16 @@ function complete(s: GameState, p: Person, j: Job): void {
       const id = j.target!;
       if (fam.cash < CHARITY_COST) return log(s, `${name} couldn't raise the $${CHARITY_COST} for charity.`, f);
       spend(s, f, CHARITY_COST, `Charity on ${blockName(s, id)}`);
-      addMood(s, f, id, 'goodwill', CHARITY_GOODWILL, 'Charity: coal for the stoves');
+      // Handed out through the church, charity goes further: the priest vouches for it.
+      const church = nearPlace(s, 'church', blockCentre(s, id), CHURCH_REACH);
+      addMood(
+        s,
+        f,
+        id,
+        'goodwill',
+        Math.round(CHARITY_GOODWILL * (church ? CHURCH_CHARITY : 1)),
+        church ? 'Charity through the church' : 'Charity: coal for the stoves',
+      );
       seasoned(s, j);
       log(s, `${squadNames(s, j) || name} handed out coal and turkeys on ${blockName(s, id)}.`, f);
       if (f === 'player')
@@ -2682,8 +2824,9 @@ function replaceFigure(s: GameState, x: Figure): void {
 
 /** Where the officials and the press can be found. */
 function figurePos(s: GameState, role: FigureRole): { x: number; y: number } {
-  if (role === 'captain') return { x: Math.floor(s.width / 2), y: 0 };
-  if (role === 'reporter') return { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+  const at = (kind: PlaceKind) => placeOf(s, kind) ?? { x: Math.floor(s.width / 2), y: Math.floor(s.height / 2) };
+  if (role === 'captain') return at('precinct');
+  if (role === 'reporter') return at('newspaper');
   const ours = allBlocks(s).filter((id) => blockBuildings(s, id).some((b) => holder(b) === 'player'));
   const beat = members(s, 'player')
     .flatMap((m) => m.jobs)
@@ -2776,7 +2919,7 @@ export function reach(s: GameState, id: string): Reach {
   const phone = s.buildings.find((b) => b.telephone && b.owner === p.family && b.x === p.x && b.y === p.y);
   if (phone) return { kind: 'phone', days: 0, text: `At ${phone.name}, which has a telephone: orders arrive now` };
   const boss = bossOf(s, p.family);
-  const days = 2 + Math.floor(dist(p, boss) / 4);
+  const days = 2 + Math.floor(travel(s, p, boss) / 4);
   return { kind: 'runner', days, text: `Out on the street: a runner reaches them in ${days} days` };
 }
 
@@ -2864,12 +3007,31 @@ function edition(s: GameState): void {
     ];
 }
 
+/** The wounded whose crew lives near the hospital may be back on their feet at a week's end, not the month's. */
+function mend(s: GameState): void {
+  const near = (at: { x: number; y: number }) => nearPlace(s, 'hospital', at, HOSPITAL_REACH);
+  for (const p of s.people)
+    if (p.status === 'wounded' && near({ x: p.homeX, y: p.homeY }) && chance(s, HOSPITAL_MEND)) {
+      p.status = 'active';
+      p.recover = 0;
+      log(s, `${first(p)} is out of Mercy early.`, p.family);
+    }
+  for (const h of s.hoods) {
+    const boss = person(s, h.under);
+    if (h.status === 'wounded' && boss && near({ x: boss.homeX, y: boss.homeY }) && chance(s, HOSPITAL_MEND)) {
+      h.status = 'active';
+      h.recover = 0;
+    }
+  }
+}
+
 /** A week's end inside the month: the paper and the desk, then orders. The books wait for the month's end. */
 function endWeek(s: GameState): void {
   const run = s.run!;
   run.weeksDone = run.day / WEEK;
   run.paused = true;
   for (const f of FAMILIES) settleWeek(s, f);
+  mend(s);
   for (const p of s.people) p.jobs = p.jobs.filter((j) => !j.done);
   for (const f of RIVALS) planFamily(s, f);
   wire(s);
@@ -3171,6 +3333,20 @@ export function answer(s: GameState, cardId: number, optionId: string): Card | n
       }
       break;
     }
+    case 'recruits': {
+      const id = optionId.startsWith('take:') ? optionId.slice(5) : null;
+      const ground = place(s, String(c.ctx.ground ?? ''));
+      const h = id ? s.market.find((x) => x.id === id) : undefined;
+      const known = ground?.kind === 'courthouse';
+      if (h && p && !hireHood(s, 'player', h.id, p.id)) {
+        log(s, `${hoodLabel(h)} is with us now.`, 'player');
+        if (known) addHeat(s, 'player', KNOWN_HEAT, `Took on ${h.name}, whom the police know`);
+        // The rest are still waiting: ask about them too.
+        if (s.market.length && ground) menCard(s, p, ground, false);
+        else s.market = [];
+      } else s.market = [];
+      break;
+    }
     case 'bail': {
       const h = hood(s, String(c.ctx.h ?? ''));
       if (!p || !h) break;
@@ -3299,7 +3475,6 @@ export function endMonth(s: GameState): void {
     if (x.status === 'wounded' && --x.recover <= 0) x.status = 'active';
     else if (x.status === 'dead') replaceFigure(s, x);
   }
-  freshMarket(s);
   for (const p of s.people) {
     p.jobs = p.jobs.filter((j) => !j.done && !j.auto);
     p.pending = null;
@@ -3483,6 +3658,12 @@ const RESENT_GOODWILL = 15;
 const OFFER_CHANCE = 0.5;
 /** ...and at this share of the usual price: a bargain, but not a windfall. */
 const OFFER_PRICE = 0.8;
+/** Charity on a block within this walk of a church raises goodwill this many times as much. */
+const CHURCH_REACH = 4;
+const CHURCH_CHARITY = 1.5;
+/** The wounded whose crew lives within this walk of the hospital have this chance a week of coming back early. */
+const HOSPITAL_REACH = 6;
+const HOSPITAL_MEND = 0.5;
 /** A roughed-up shopkeeper's grudge can surface this many months later. */
 const GRUDGE_AFTER = 2;
 /** ...with this chance a month; and a second reminder ends it this often (he's cowed). */
@@ -3736,8 +3917,8 @@ function checkOver(s: GameState): void {
   }
 }
 
-export const WIN_SCORE = 15400;
-export const DRAW_SCORE = 13250;
+export const WIN_SCORE = 11750;
+export const DRAW_SCORE = 9650;
 
 // ---------------------------------------------------------------- new game
 
@@ -3761,7 +3942,6 @@ export function createGame(seed: number, boss?: string, lessons = true): GameSta
   advanceLessons(s);
   // The first lesson seeds the boss's opening jobs: give them their squads.
   allocate(s, 'player');
-  freshMarket(s);
   return s;
 }
 

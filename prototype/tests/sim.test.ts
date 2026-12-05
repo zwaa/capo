@@ -22,6 +22,7 @@ import {
   fireHood,
   forecast,
   hireHood,
+  recruits,
   moveHood,
   moveJob,
   needFor,
@@ -35,7 +36,7 @@ import {
 } from '../src/sim/engine';
 import { brief } from '../src/sim/brief';
 import { LESSONS, advanceLessons } from '../src/sim/lessons';
-import { blankJob, freshMarket, isLot } from '../src/sim/setup';
+import { POOL, blankJob, isLot } from '../src/sim/setup';
 import type { GameState } from '../src/sim/types';
 import {
   BRANCHES,
@@ -71,6 +72,10 @@ import {
   atOrders,
   holder,
   isHome,
+  travel,
+  stepTo,
+  isRiver,
+  isBridge,
   wardOf,
 } from '../src/sim/util';
 
@@ -79,6 +84,13 @@ function step(s: GameState) {
   const r = stepDay(s);
   if (r === 'week') startWeek(s);
   return r;
+}
+
+/** Meet a few men at the docks, as a finished recruiting job would. */
+function meetMen(s: GameState) {
+  const docks = s.places.find((c) => c.kind === 'docks')!;
+  s.market = recruits(s, 'player', docks, 9);
+  return s.market;
 }
 
 /** Take Sal on (as the first lesson would) and promote him. */
@@ -94,21 +106,17 @@ describe('determinism', () => {
   it('same seed and same choices give the same game', () => {
     for (const seed of [1, 7, 42]) expect(JSON.stringify(autoplay(seed))).toBe(JSON.stringify(autoplay(seed)));
   });
-  it('different seeds give different cities and different hoods for hire', () => {
+  it('different seeds give different cities and different men to meet', () => {
     const at = (n: number) =>
       createGame(n)
         .buildings.map((b) => `${b.x},${b.y}`)
         .join();
     expect(at(1)).not.toBe(at(2));
-    expect(
-      createGame(1)
-        .market.map((h) => h.name)
-        .join(),
-    ).not.toBe(
-      createGame(2)
-        .market.map((h) => h.name)
-        .join(),
-    );
+    const men = (n: number) =>
+      meetMen(createGame(n))
+        .map((h) => h.name)
+        .join();
+    expect(men(1)).not.toBe(men(2));
   });
 });
 
@@ -120,7 +128,6 @@ describe('starting from nothing', () => {
     expect(lieutenants(s, 'player')).toHaveLength(0);
     expect(s.buildings.some((b) => b.owner === 'player' || b.protectedBy === 'player')).toBe(false);
     for (const b of BRANCHES) expect(s.families.player.branches[b.id]).toBe(boss.id);
-    expect(s.market.length).toBeGreaterThanOrEqual(3);
   });
   it('the first lesson seeds a collect job and a sign-up', () => {
     const s = createGame(3);
@@ -132,7 +139,10 @@ describe('jobs and squads', () => {
   it('hands out hands from the top of the list down', () => {
     const s = createGame(4);
     const boss = bossOf(s, 'player');
-    const free = targets(s, 'player', 'signup').map((t) => t.id);
+    // Doors that pay nobody (and aren't already on the list): one pair of hands each.
+    const free = targets(s, 'player', 'signup')
+      .map((t) => t.id)
+      .filter((id) => !s.buildings.find((b) => b.id === id)!.protectedBy && !boss.jobs.some((j) => j.target === id));
     addJob(s, boss.id, 'signup', free[1]);
     addJob(s, boss.id, 'signup', free[2]);
     addJob(s, boss.id, 'signup', free[3]);
@@ -172,7 +182,7 @@ describe('jobs and squads', () => {
     s.families.player.cash = 5000;
     const boss = bossOf(s, 'player');
     const victim = targets(s, 'player', 'takeover')[0];
-    for (const h of [...s.market]) hireHood(s, 'player', h.id);
+    for (const h of [...meetMen(s)]) hireHood(s, 'player', h.id);
     const j = addJob(s, boss.id, 'takeover', victim.id)!;
     expect(j.stalled).toBe('No car');
     purchase(s, 'player', 'car');
@@ -245,7 +255,8 @@ describe('homes and blocks', () => {
     const s = createGame(14);
     let lots = 0;
     for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) if (isLot(x, y)) lots++;
-    expect(s.buildings.length).toBe(lots);
+    // The civic places take some lots; homes and shops fill the rest.
+    expect(s.buildings.length + s.places.length).toBe(lots);
     const homes = s.buildings.filter((b) => b.kind === 'home');
     expect(homes.length).toBeGreaterThan(10);
     expect(homes.every((b) => b.protection < 50)).toBe(true);
@@ -371,6 +382,9 @@ describe('standing orders for idle hoods', () => {
     shop.protectedBy = 'player';
     const dutch = s.people.find((p) => p.id === 'dutch')!;
     dutch.jobs = [blankJob('jx', 'signup', shop.id, 'loud')];
+    // Dutch starts round the corner, so he leans on the door in the first week, before Calloway plans again.
+    dutch.x = dutch.homeX = shop.x;
+    dutch.y = dutch.homeY = shop.y + (shop.y % 3 === 1 ? 1 : -1);
     s.families.rival.notice = true;
     allocate(s, 'rival');
     startMonth(s);
@@ -552,8 +566,11 @@ describe('fear and goodwill', () => {
     s.blockHeat[id] = 60;
     settleMood(s);
     expect(moodOf(s, 'player', id).goodwill).toBe(50 - 1 - 3);
-    freshMarket(s);
-    expect(s.market.length).toBeGreaterThanOrEqual(4);
+    // A plain talker at the gym meets two men; once the gym's block likes us, three.
+    const gym = s.places.find((c) => c.kind === 'gym')!;
+    expect(recruits(s, 'player', gym, 5)).toHaveLength(2);
+    addMood(s, 'player', blockId(gym), 'goodwill', 50, 'test');
+    expect(recruits(s, 'player', gym, 5)).toHaveLength(3);
   });
 });
 
@@ -776,7 +793,7 @@ describe('anyone can be a target', () => {
     bossAction(s, { kind: 'promote', hood: a.id });
     bossAction(s, { kind: 'promote', hood: b.id });
     const [lt1, lt2] = lieutenants(s, 'player');
-    for (let i = 0; i < 3; i++) hireHood(s, 'player', s.market[0]?.id ?? '');
+    for (let i = 0; i < 3; i++) hireHood(s, 'player', meetMen(s)[0].id);
     const before = lt2.loyalty;
     s.run = null;
     addJob(s, boss.id, 'warn', lt1.id);
@@ -903,6 +920,47 @@ describe('two rival families', () => {
   });
 });
 
+describe('the river and the civic places', () => {
+  it('the river can only be crossed at a bridge', () => {
+    const s = createGame(5);
+    // Straight across the water is two steps; round by the Wexford Street bridge it is six.
+    expect(dist({ x: 6, y: 8 }, { x: 6, y: 10 })).toBe(2);
+    expect(travel(s, { x: 6, y: 8 }, { x: 6, y: 10 })).toBe(6);
+    // A walk from the boss's room to the far side never sets foot in the water.
+    let at = { x: 6, y: 5 };
+    const to = { x: 18, y: 15 };
+    for (let i = 0; i < 60 && (at.x !== to.x || at.y !== to.y); i++) {
+      at = stepTo(s, at, to);
+      expect(isRiver(at.x, at.y) && !isBridge(at.x, at.y)).toBe(false);
+    }
+    expect(at).toEqual(to);
+  });
+  it('civic places stand on their own lots, and the captain and the reporter are found at theirs', () => {
+    const s = createGame(5);
+    expect(s.places.length).toBeGreaterThanOrEqual(10);
+    for (const c of s.places) {
+      expect(isLot(c.x, c.y)).toBe(true);
+      expect(s.buildings.some((b) => b.x === c.x && b.y === c.y)).toBe(false);
+    }
+    expect(s.places.filter((c) => c.kind === 'station')).toHaveLength(4);
+    const hq = s.places.find((c) => c.kind === 'precinct')!;
+    const hit = (role: string) => people(s, 'player').find((x) => x.id === `fig:${role}`)!;
+    expect(hit('captain')).toBeTruthy();
+    const job = addJob(s, bossOf(s, 'player').id, 'warn', 'fig:captain');
+    expect(job).toBeTruthy();
+    startMonth(s);
+    let n = 0;
+    // The boss walks to Police Headquarters to have his word with the captain.
+    while (step(s) !== 'done' && n++ < 60) {
+      if (s.run!.queue.length) s.run!.queue = [];
+      const j = bossOf(s, 'player').jobs.find((x) => x.kind === 'warn');
+      if (!j || j.done || (j.x === hq.x && j.y === hq.y)) break;
+    }
+    const j = bossOf(s, 'player').jobs.find((x) => x.kind === 'warn');
+    expect(!j || j.done || (j.x === hq.x && j.y === hq.y)).toBe(true);
+  });
+});
+
 describe('guns', () => {
   it('lieutenants need pistols too, not just their hoods', () => {
     const s = createGame(14);
@@ -915,14 +973,64 @@ describe('guns', () => {
   });
 });
 
-describe('the hiring hall', () => {
-  it('hires a named hood into the boss crew', () => {
-    const s = createGame(12);
+describe('recruiting', () => {
+  it('nobody walks in: a game starts with nobody waiting to be hired', () => {
+    expect(createGame(12).market).toEqual([]);
+  });
+  it('a recruiting job ends with men to meet; the one taken on joins the crew of whoever went looking', () => {
+    const s = createGame(12, undefined, false);
     s.families.player.cash = 1000;
+    const boss = bossOf(s, 'player');
+    boss.jobs = [];
+    const docks = s.places.find((c) => c.kind === 'docks')!;
+    expect(addJob(s, boss.id, 'recruit', docks.id)).toBeTruthy();
+    startMonth(s);
+    let n = 0;
+    let met = null;
+    while (!met && n++ < 60) {
+      const r = step(s);
+      met = s.run!.queue.find((c) => c.kind === 'recruits') ?? null;
+      if (!met && s.run!.queue.length) s.run!.queue = [];
+      if (r === 'done') break;
+    }
+    expect(met).toBeTruthy();
+    expect(s.market.length).toBeGreaterThanOrEqual(1);
+    // Dockhands are strong.
+    expect(s.market.filter((h) => !POOL.some((x) => x.name === h.name)).every((h) => h.muscle >= 4)).toBe(true);
     const pickd = s.market[0];
-    expect(hireHood(s, 'player', pickd.id)).toBeNull();
-    expect(crewOf(s, bossOf(s, 'player')).some((h) => h.id === pickd.id)).toBe(true);
+    answer(s, met!.id, `take:${pickd.id}`);
+    expect(crewOf(s, boss).some((h) => h.id === pickd.id)).toBe(true);
+    // The rest are still waiting, on a fresh card; "That's all" sends them home.
     expect(s.market.some((h) => h.id === pickd.id)).toBe(false);
+    const again = s.run!.queue.find((c) => c.kind === 'recruits' && c.id !== met!.id);
+    expect(again?.options.filter((o) => o.id.startsWith('take:'))).toHaveLength(s.market.length);
+    answer(s, again!.id, 'none');
+    expect(s.market).toEqual([]);
+  });
+  it('men met together have different names and nicknames', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = createGame(seed);
+      const docks = s.places.find((c) => c.kind === 'docks')!;
+      addMood(s, 'player', blockId(docks), 'goodwill', 60, 'test');
+      const men = recruits(s, 'player', docks, 9);
+      const nicks = men.map((h) => h.nickname).filter(Boolean);
+      expect(new Set(men.map((h) => h.name)).size).toBe(men.length);
+      expect(new Set(nicks).size).toBe(nicks.length);
+    }
+  });
+  it('a rival short of hands recruits by the same rules', () => {
+    const s = createGame(12);
+    const before = s.hoods.filter((h) => h.family === 'hollis').length;
+    const otto = s.people.find((p) => p.id === 'otto')!;
+    // Give Hollis's protection man far more work than his crew can do.
+    for (const b of s.buildings.filter((x) => !x.owner && !x.protectedBy && x.kind === 'shop').slice(0, 6))
+      otto.jobs.push(blankJob(`t${b.id}`, 'signup', b.id));
+    planFamily(s, 'hollis');
+    expect(s.people.filter((p) => p.family === 'hollis').some((p) => p.jobs.some((j) => j.kind === 'recruit'))).toBe(true);
+    startMonth(s);
+    let n = 0;
+    while (step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
+    expect(s.hoods.filter((h) => h.family === 'hollis').length).toBeGreaterThan(before);
   });
 });
 
@@ -962,16 +1070,11 @@ describe('promotion and branches', () => {
     const s = createGame(8);
     s.families.player.cash = 99999;
     for (let i = 0; i < 8; i++) {
-      hireHood(s, 'player', s.market[0]?.id);
+      hireHood(s, 'player', meetMen(s)[0].id);
       const h = s.hoods.filter((x) => x.family === 'player').at(-1)!;
       h.xp = PROMOTE_XP;
       s.families.player.actions = 5;
       bossAction(s, { kind: 'promote', hood: h.id });
-      s.market.push(
-        ...createGame(100 + i)
-          .market.slice(0, 1)
-          .map((m) => ({ ...m, id: `x${i}` })),
-      );
     }
     expect(lieutenants(s, 'player').length).toBe(LT_CAP);
   });
