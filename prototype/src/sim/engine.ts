@@ -33,6 +33,18 @@ import {
   BRANCHES,
   DAYS,
   WEEK,
+  HOURS,
+  pace,
+  travelDays,
+  SKILL_STEP,
+  QUIET_DAYS,
+  LOUD_DAYS,
+  OFF_TURF_DAYS,
+  HOT_DAYS,
+  CAUTIOUS_DAYS,
+  HOME_DOOR_DAYS,
+  SHOP_DOOR_DAYS,
+  RUNNER_DAYS,
   WEEKS,
   CAPTAIN_MIN,
   CAPTAIN_COST,
@@ -155,9 +167,8 @@ import {
 // ---------------------------------------------------------------- small helpers
 
 const HEAT: Record<Posture, number> = { quiet: 1, firm: 4, loud: 9 };
-/** Sign-up odds next to (or away from) our turf, and the extra days a job takes off it. */
+/** Sign-up odds next to (or away from) our turf (the extra days a job takes off it are OFF_TURF_DAYS in util). */
 export const TURF_BONUS = 0.15;
-export const OFF_TURF_DAYS = 2;
 /** Past its patience, an uncollected door gives up with this chance each week. */
 const DROP_ODDS = 0.16;
 /** What a lieutenant asks for when they want a bigger cut, a week. */
@@ -949,6 +960,7 @@ export function startMonth(s: GameState): void {
   s.moodLog = [];
   s.run = {
     day: 0,
+    hour: 0,
     weeksDone: 0,
     paused: false,
     queue: [],
@@ -1002,15 +1014,17 @@ function workDays(s: GameState, p: Person, j: Job): number {
     const door = nextDoor(s, j);
     return door ? doorDays(s, p, j, door) : 1;
   }
-  const adj = j.posture === 'quiet' ? 1 : j.posture === 'loud' ? -1 : 0;
   // Working off your own turf takes longer: nobody knows you there.
   const t = building(s, j.target);
-  const away = (j.kind === 'signup' || j.kind === 'takeover') && t && !onTurf(s, p.family, t, t.id) ? OFF_TURF_DAYS : 0;
-  const hot = j.target && heatAt(s, targetPos(s, j)) >= SLOW_HEAT ? 1 : 0;
-  return Math.max(
-    1,
-    info.work - Math.floor((squadStat(s, j) - 5) / 2) + adj + away + hot + (info.risky && p.traits.includes('cautious') ? 2 : 0),
-  );
+  const away = (j.kind === 'signup' || j.kind === 'takeover') && !!t && !onTurf(s, p.family, t, t.id);
+  const hot = !!j.target && heatAt(s, targetPos(s, j)) >= SLOW_HEAT;
+  return adjustDays(s, j, info.work, away, hot) + (info.risky && p.traits.includes('cautious') ? CAUTIOUS_DAYS : 0);
+}
+
+/** A base number of work days, adjusted for the squad's skill, the approach, being off our turf and a hot block (the knobs are in util). */
+function adjustDays(s: GameState, j: Job, base: number, away: boolean, hot: boolean): number {
+  const posture = j.posture === 'quiet' ? QUIET_DAYS : j.posture === 'loud' ? LOUD_DAYS : 0;
+  return Math.max(1, base - Math.floor((squadStat(s, j) - 5) / SKILL_STEP) + posture + (away ? OFF_TURF_DAYS : 0) + (hot ? HOT_DAYS : 0));
 }
 
 export interface JobPlan {
@@ -1030,7 +1044,6 @@ export function forecast(s: GameState, p: Person): { jobs: Record<string, JobPla
   const hands = p.status === 'active' ? ready(s, p).length + 1 : 0;
   const free: number[] = Array.from({ length: hands }, () => 0);
   const jobs: Record<string, JobPlan> = {};
-  const speedOf = (j: Job) => (JOBS[j.kind].car ? (has(s, p.family, 'mechanic') ? 3 : 2) : 1);
   for (const j of p.jobs) {
     if (j.done) continue;
     const none = { start: null, end: null };
@@ -1071,13 +1084,12 @@ export function forecast(s: GameState, p: Person): { jobs: Record<string, JobPla
       while (doors.length) {
         doors.sort((a, b) => travel(s, a, at) - travel(s, b, at));
         const d = doors.shift()!;
-        length += Math.ceil(travel(s, d, at) / speedOf(j)) + doorDays(s, p, j, d);
+        length += travelDays(s, p.family, d, at, JOBS[j.kind].car) + doorDays(s, p, j, d);
         at = d;
       }
-      length = Math.max(1, length);
+      length = Math.max(1, Math.ceil(length));
     } else {
-      const there = Math.ceil(travel(s, home, targetPos(s, j)) / speedOf(j));
-      length = Math.max(0, there - 1) + workDays(s, p, j);
+      length = Math.ceil(travelDays(s, p.family, home, targetPos(s, j), JOBS[j.kind].car) + workDays(s, p, j));
     }
     const end = begin + length;
     for (const c of crew) free[c.i] = end;
@@ -1123,7 +1135,7 @@ function schedule(s: GameState): void {
   for (const r of RIVALS.flatMap((f) => active(s, f))) {
     for (const j of r.jobs) {
       if (JOBS[j.kind].ongoing || j.stalled || !targetsPlayer(s, j)) continue;
-      const eta = Math.ceil(travel(s, r, targetPos(s, j)) / (j.car ? 2 : 1)) + j.days;
+      const eta = Math.ceil(travelDays(s, r.family, r, targetPos(s, j), j.car) + j.days);
       // A block that likes us talks: the more goodwill, the likelier the warning.
       const talk = moodOf(s, 'player', blockId(targetPos(s, j))).goodwill / 200;
       if (eta > 3 && chance(s, 0.4 + talk + (r.traits.includes('looselips') ? 0.3 : 0)))
@@ -1158,10 +1170,7 @@ function nextDoor(s: GameState, j: Job): Building | null {
 
 /** Days at one door of a block job: a home is a quick chat, a shop takes longer. */
 function doorDays(s: GameState, p: Person, j: Job, b: Building): number {
-  const adj = j.posture === 'quiet' ? 1 : j.posture === 'loud' ? -1 : 0;
-  const away = onTurf(s, p.family, b, b.id) ? 0 : OFF_TURF_DAYS;
-  const hot = heatAt(s, b) >= SLOW_HEAT ? 1 : 0;
-  return Math.max(1, (isHome(b) ? 1 : 3) - Math.floor((squadStat(s, j) - 5) / 2) + adj + away + hot);
+  return adjustDays(s, j, isHome(b) ? HOME_DOOR_DAYS : SHOP_DOOR_DAYS, !onTurf(s, p.family, b, b.id), heatAt(s, b) >= SLOW_HEAT);
 }
 
 /** The chance a shopkeeper (or a tenant) says yes. */
@@ -1187,18 +1196,75 @@ export function signupOdds(s: GameState, f: FamilyId, j: Job, b: Building): numb
 
 export type StepResult = 'card' | 'continue' | 'week' | 'done';
 
+/** Play on to the end of the day (or until a card, the week's end or the month's end). */
 export function stepDay(s: GameState): StepResult {
+  for (;;) {
+    const r = stepHour(s);
+    if (r !== 'continue' || !s.run || s.run.hour >= HOURS) return r;
+  }
+}
+
+/** One hour: crews walk and work. The day's business (events, raids, drumming up) happens as each day begins. */
+export function stepHour(s: GameState): StepResult {
   const run = s.run;
   if (!run) return 'done';
   if (run.queue.length) return 'card';
-  if (run.day >= DAYS) return 'done';
+  if (run.day >= DAYS && run.hour >= HOURS) return 'done';
   if (run.paused) return 'week';
-  if (run.day > 0 && run.day % WEEK === 0 && run.weeksDone < run.day / WEEK) {
-    endWeek(s);
-    return 'week';
+  if (run.day === 0 || run.hour >= HOURS) {
+    if (run.day > 0 && run.day % WEEK === 0 && run.weeksDone < run.day / WEEK) {
+      endWeek(s);
+      return 'week';
+    }
+    run.hour = 0;
+    beginDay(s, ++run.day);
+    if (run.queue.length) return 'card';
   }
-  const d = ++run.day;
+  run.hour++;
 
+  for (const p of s.people) {
+    if (p.status !== 'active') continue;
+    let lead: Job | null = null;
+    for (const j of p.jobs) {
+      if (j.done || j.stalled || JOBS[j.kind].ongoing || !j.hoods) continue;
+      // A job picked up mid-month is sized for the squad it actually got.
+      if (!j.checked && !j.progress) j.days = workDays(s, p, j);
+      personality(s, p, j);
+      const t = targetPos(s, j);
+      for (let i = 0; i < pace(s, p.family, j.car) && (j.x !== t.x || j.y !== t.y); i++) {
+        const next = stepTo(s, j, t);
+        j.x = next.x;
+        j.y = next.y;
+      }
+      if (!lead) lead = j;
+      // Progress is counted in hours on the spot; the work takes its days.
+      if (j.x === t.x && j.y === t.y) {
+        j.progress++;
+        if (j.progress >= j.days * HOURS) {
+          complete(s, p, j);
+          // The squad is free: hand them on to whatever on the list is still waiting.
+          if (j.done) allocate(s, p.family);
+        }
+      }
+      if (run.queue.length) break;
+    }
+    // The runner goes along with their most important job, or goes home.
+    const goal = lead && !lead.done ? { x: lead.x, y: lead.y } : { x: p.homeX, y: p.homeY };
+    for (let i = 0; i < pace(s, p.family, !!lead?.car) && (p.x !== goal.x || p.y !== goal.y); i++) {
+      const next = stepTo(s, p, goal);
+      p.x = next.x;
+      p.y = next.y;
+    }
+    if (run.queue.length) break;
+  }
+
+  if (run.queue.length) return 'card';
+  return run.day >= DAYS && run.hour >= HOURS ? 'done' : 'continue';
+}
+
+/** The business of a new day: runners arriving with orders, events falling due, raids, and idle crews drumming up work. */
+function beginDay(s: GameState, d: number): void {
+  const run = s.run!;
   for (const p of s.people) {
     if (p.pending && p.pending.arriveDay <= d) {
       const jobs = p.pending.jobs;
@@ -1209,46 +1275,7 @@ export function stepDay(s: GameState): StepResult {
   for (const ev of run.scheduled.filter((e) => e.day === d)) fire(s, ev);
   raids(s);
   for (const f of FAMILIES) hqRaid(s, f);
-
-  for (const p of s.people) {
-    if (p.status !== 'active') continue;
-    drumUp(s, p);
-    let lead: Job | null = null;
-    for (const j of p.jobs) {
-      if (j.done || j.stalled || JOBS[j.kind].ongoing || !j.hoods) continue;
-      // A job picked up mid-month is sized for the squad it actually got.
-      if (!j.checked && !j.progress) j.days = workDays(s, p, j);
-      personality(s, p, j);
-      const t = targetPos(s, j);
-      const speed = j.car ? (has(s, p.family, 'mechanic') ? 3 : 2) : 1;
-      for (let i = 0; i < speed && (j.x !== t.x || j.y !== t.y); i++) {
-        const next = stepTo(s, j, t);
-        j.x = next.x;
-        j.y = next.y;
-      }
-      if (!lead) lead = j;
-      if (j.x === t.x && j.y === t.y) {
-        j.progress++;
-        if (j.progress >= j.days) {
-          complete(s, p, j);
-          // The squad is free: hand them on to whatever on the list is still waiting.
-          if (j.done) allocate(s, p.family);
-        }
-      }
-      if (run.queue.length) break;
-    }
-    // The runner rides with their most important job, or goes home.
-    const goal = lead && !lead.done ? { x: lead.x, y: lead.y } : { x: p.homeX, y: p.homeY };
-    for (let i = 0; i < 2 && (p.x !== goal.x || p.y !== goal.y); i++) {
-      const next = stepTo(s, p, goal);
-      p.x = next.x;
-      p.y = next.y;
-    }
-    if (run.queue.length) break;
-  }
-
-  if (run.queue.length) return 'card';
-  return d >= DAYS ? 'done' : 'continue';
+  for (const p of s.people) if (p.status === 'active') drumUp(s, p);
 }
 
 /**
@@ -2919,7 +2946,7 @@ export function reach(s: GameState, id: string): Reach {
   const phone = s.buildings.find((b) => b.telephone && b.owner === p.family && b.x === p.x && b.y === p.y);
   if (phone) return { kind: 'phone', days: 0, text: `At ${phone.name}, which has a telephone: orders arrive now` };
   const boss = bossOf(s, p.family);
-  const days = 2 + Math.floor(travel(s, p, boss) / 4);
+  const days = RUNNER_DAYS + Math.ceil(travelDays(s, p.family, p, boss));
   return { kind: 'runner', days, text: `Out on the street: a runner reaches them in ${days} days` };
 }
 
@@ -3917,8 +3944,8 @@ function checkOver(s: GameState): void {
   }
 }
 
-export const WIN_SCORE = 11750;
-export const DRAW_SCORE = 9650;
+export const WIN_SCORE = 14500;
+export const DRAW_SCORE = 12250;
 
 // ---------------------------------------------------------------- new game
 

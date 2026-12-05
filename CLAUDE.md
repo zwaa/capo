@@ -11,6 +11,7 @@ doc first.
 
 ## Where things are
 
+- `docs/TUNING.md` says where the job-time numbers are and how to measure them.
 - `docs/DESIGN.md` is the design doc and the source of truth for decisions. Its **Appendix A decisions
   log** records what was decided and why; §17 describes the prototype's scope; §18 lists open questions.
 - `prototype/` is the browser prototype (the "vertical slice"). See `prototype/README.md`.
@@ -33,7 +34,10 @@ canvas. The published build is a single HTML file (`vite-plugin-singlefile`).
 - `npm test` / `npm run typecheck` / `npm run lint`: the parts on their own
 - `npm run lint:fix` and `npm run format`: fix what can be fixed automatically
 - `npm run sim -- 300`: autopilot plays 300 seeded games and prints win/draw/loss.
-  `CAPO_RANDOM=1` answers cards at random; `CAPO_NOLESSONS=1` turns the tutorial off.
+  `CAPO_RANDOM=1` answers cards at random; `CAPO_NOLESSONS=1` turns the tutorial off; `--scores` prints the
+  percentiles the score lines are set from.
+- `npm run jobtime`: how long each kind of job takes on autopilot (waiting, walking, working), against the
+  one-week target. `--all` for every family.
 - `npm run artifact`: build `dist/capo.html` for publishing
 
 **Before calling a change done:** `npm run check` passes. If the change touches game rules or
@@ -67,8 +71,10 @@ look at it in the browser (desktop and phone width) or say that you didn't.
 
 ## Game design context (what affects code)
 
-- Weekly turns, monthly books. A month is four weeks of seven days (`WEEK`, `WEEKS` in `util.ts`); it runs day by day and
-  stops at each week's end for orders (`stepDay` returns `'week'`, `startWeek` carries on). Money settles weekly
+- Weekly turns, monthly books. A month is four weeks of seven days (`WEEK`, `WEEKS` in `util.ts`); it runs hour by hour
+  (`stepHour`; `stepDay` plays to the end of a day). Crews walk a street an hour and work takes days (`HOURS`,
+  `WALK`, `pace()`, `travelDays()`); the day's business (events, raids) happens as each day begins. It
+  stops at each week's end for orders (`stepHour` returns `'week'`, `startWeek` carries on). Money settles weekly
   (`settleWeek`; prices are per week); mood, heat cooling and patience at month end (`settleMonth`). Any day can raise a **card** (a decision) that pauses it. Monthly odds in the AI are scaled when it plans weekly.
   Big events offer a **Change of Plans**; orders reach lieutenants by telephone at once or by runner later.
 - **Travel is by path.** The river can only be crossed at a bridge, so how long a walk takes is `travel()` (and a step is `stepTo()`) in `util.ts`, not `dist()`; `dist()` is for "within N tiles" checks like turf. Civic places live in `s.places`, not `s.buildings`.
@@ -88,6 +94,8 @@ look at it in the browser (desktop and phone width) or say that you didn't.
 - **New job:** add it to `JobKind` and the `JOBS` table in `util.ts` (branch, stat, target rule, hint),
   its hands in `needFor()`, its effect in `complete()` or `settle()` in `engine.ts`, and teach `ai.ts` to use it.
 - **Design change:** edit `docs/DESIGN.md`, add a row to the decisions log, then change the prototype.
+- **Job time (how long things take):** every knob is in the "time" section of `util.ts` plus `work` in `JOBS`;
+  measure with `npm run jobtime` and `npm run sim -- 300 --scores`. See `docs/TUNING.md`.
 
 ## Git (git-flow)
 

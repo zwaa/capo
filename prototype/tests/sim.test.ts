@@ -26,7 +26,6 @@ import {
   moveHood,
   moveJob,
   needFor,
-  OFF_TURF_DAYS,
   ordersFor,
   purchase,
   reach,
@@ -77,6 +76,8 @@ import {
   isRiver,
   isBridge,
   wardOf,
+  patience,
+  OFF_TURF_DAYS,
 } from '../src/sim/util';
 
 /** One day, carrying straight on at a week's end (orders unchanged). */
@@ -514,12 +515,14 @@ describe('fear and goodwill', () => {
     bossOf(s, 'player').jobs = [];
     const b = freeShop(s);
     b.protectedBy = 'player';
-    // Two months uncollected: an ordinary door may give up now; a frightened one waits another month.
-    b.uncollected = 2 * WEEKS;
+    // Nearly two months uncollected: an ordinary door may give up within the month; a frightened one waits another
+    // month, so it can't, whatever the dice say.
+    b.uncollected = 2 * WEEKS - 1;
     addMood(s, 'player', b, 'fear', 60, 'test');
+    expect(patience(s, 'player', b)).toBe(3 * WEEKS);
     playMonth(s);
     expect(b.protectedBy).toBe('player');
-    expect(b.uncollected).toBe(3 * WEEKS);
+    expect(b.uncollected).toBe(3 * WEEKS - 1);
   });
   it('stances: generous costs money and builds goodwill; iron fist builds fear and heat; firm holds fear', () => {
     const s = createGame(14);

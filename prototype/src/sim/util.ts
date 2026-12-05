@@ -35,6 +35,39 @@ export const MONTHS = [
 export const WEEK = 7;
 export const WEEKS = 4;
 export const DAYS = WEEK * WEEKS;
+
+// ---------------------------------------------------------------- time: how long things take
+// Every number that sets how long a job takes is here, plus each job's base days (`work` in JOBS below).
+// Target: a one-off job should mostly be done inside the week it's ordered (DESIGN §7.5).
+// Measure after changing any of them: `npm run jobtime` (see docs/TUNING.md).
+
+/** Hours in a day: the smallest step. Crews move hour by hour; work is counted in days. */
+export const HOURS = 24;
+/** Streets an hour: on foot, by car, and by a car a mechanic looks after. */
+export const WALK = 1;
+export const DRIVE = 2;
+export const DRIVE_TUNED = 3;
+/** A job's work days: its base (`work` in JOBS), less a day for every SKILL_STEP points of the squad's key stat above 5 (more below)... */
+export const SKILL_STEP = 2;
+/** ...plus these: a quiet approach takes longer, a loud one less; off our turf nobody knows us; a hot block is wary; a cautious runner dawdles on risky work. */
+export const QUIET_DAYS = 1;
+export const LOUD_DAYS = -1;
+export const OFF_TURF_DAYS = 2;
+export const HOT_DAYS = 1;
+export const CAUTIOUS_DAYS = 2;
+/** Door to door on a block: base days at each home and each shop (then adjusted as above). */
+export const HOME_DOOR_DAYS = 1;
+export const SHOP_DOOR_DAYS = 3;
+/** A runner with new orders: a day to find someone on the street, plus the walk to them. */
+export const RUNNER_DAYS = 1;
+/** One-off jobs should mostly finish within this many days of being ordered (the report's target). */
+export const JOB_TARGET_DAYS = WEEK;
+
+/** How many streets an hour a squad covers. */
+export const pace = (s: GameState, f: FamilyId, car: boolean) => (car ? (has(s, f, 'mechanic') ? DRIVE_TUNED : DRIVE) : WALK);
+/** Days (fractional) a walk or a drive takes. */
+export const travelDays = (s: GameState, f: FamilyId, a: { x: number; y: number }, b: { x: number; y: number }, car = false) =>
+  travel(s, a, b) / (pace(s, f, car) * HOURS);
 export const LT_CAP = 6;
 export const MAX_BRANCHES = 3;
 
