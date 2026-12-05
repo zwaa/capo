@@ -10,6 +10,8 @@ export const HEIGHT = 18;
 const SHOP_SHARE = 0.4;
 /** Calloway's established outfit: shops and homes paying him around his HQ at the start. */
 const RIVAL_SHOPS = 10;
+/** Hollis's smaller, newer outfit in the Fourth Ward. */
+const HOLLIS_SHOPS = 6;
 
 export const STREETS = STREET_NAMES;
 
@@ -39,7 +41,7 @@ const FRONTS: { front: string; suits: Racket }[] = [
 const HOMES = ['Tenement', 'Rowhouses', 'Boarding House', 'Walk-up', 'Tenement'];
 
 /** Nobody feels anything about anybody yet. */
-const calm = () => ({ player: { fear: 0, goodwill: 0 }, rival: { fear: 0, goodwill: 0 } });
+const calm = () => ({ player: { fear: 0, goodwill: 0 }, rival: { fear: 0, goodwill: 0 }, hollis: { fear: 0, goodwill: 0 } });
 
 /** Surnames for the police, and names for the Evening Ledger's crime reporter: a new set each run. */
 export const OFFICIAL_NAMES = [
@@ -457,10 +459,23 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
   const den = east.find((b) => b !== hq && b !== bar && b.suits === 'gambling') ?? east[2];
   Object.assign(den, { owner: 'rival', racket: 'gambling' });
   for (const b of east.filter((b) => !b.owner).slice(0, RIVAL_SHOPS)) b.protectedBy = 'rival';
+  // Ned Hollis runs numbers out of a laundry in the Fourth (south-east): smaller and newer than Calloway, and smoother.
+  const south = buildings
+    .filter((b) => !b.owner && !b.protectedBy)
+    .sort((a, b) => dist(a, ward(1, 1)) - dist(b, ward(1, 1)) || a.id.localeCompare(b.id));
+  const lhq = south.find((b) => b.suits === 'gambling') ?? south[0];
+  Object.assign(lhq, { name: 'Hollis Laundry', front: 'Laundry', suits: 'gambling', owner: 'hollis', racket: 'gambling', telephone: true });
+  const lbar = south.find((b) => b !== lhq && b.suits === 'speakeasy') ?? south[1];
+  Object.assign(lbar, { owner: 'hollis', racket: 'speakeasy' });
+  for (const b of south.filter((b) => !b.owner).slice(0, HOLLIS_SHOPS)) b.protectedBy = 'hollis';
 
   // Every other lot is a home: tenements and rowhouses. They pay a little protection each,
-  // and Calloway already collects from the ones on his doorstep.
+  // and the rivals already collect from the ones on their doorsteps.
   const held = buildings.filter((b) => b.owner || b.protectedBy);
+  const doorstep = (p: { x: number; y: number }) => {
+    const by = held.find((b) => dist(b, p) <= 1);
+    return by ? (by.owner ?? by.protectedBy) : null;
+  };
   free.forEach((p, i) => {
     const front = pick(h, HOMES);
     buildings.push({
@@ -472,7 +487,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       x: p.x,
       y: p.y,
       protection: int(h, 1, 3) * 2 + 1,
-      protectedBy: p !== home && held.some((b) => dist(b, p) <= 1) ? 'rival' : null,
+      protectedBy: p !== home ? doorstep(p) : null,
       owner: null,
       racket: null,
       telephone: false,
@@ -490,7 +505,10 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
   const dutch = makePerson('dutch', 'rival', 'lt', 'Dutch Brennan', 'Knuckles', [8, 3, 7, 2], ['hothead'], hq);
   const eddie = makePerson('eddie', 'rival', 'lt', 'Eddie Malloy', 'Ten Cents', [4, 6, 4, 6], ['greedy', 'looselips'], bar);
   const frankie = makePerson('frankie', 'rival', 'lt', 'Frankie Kowalski', 'Chops', [6, 5, 5, 4], ['ambitious'], den);
-  for (const p of [dutch, eddie, frankie]) {
+  const hollis = makePerson('hollis', 'hollis', 'boss', 'Ned Hollis', 'the Deacon', [4, 7, 5, 7], ['cautious'], lhq);
+  const otto = makePerson('otto', 'hollis', 'lt', 'Otto Brandt', 'the Ox', [8, 3, 6, 3], [], lhq);
+  const mae = makePerson('mae', 'hollis', 'lt', 'Mae Dunning', 'Ledger', [3, 7, 4, 6], ['ambitious'], lbar);
+  for (const p of [dutch, eddie, frankie, otto, mae]) {
     p.loyalty = 55;
     p.ambition = 35;
   }
@@ -537,9 +555,13 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     ['dutch', 4],
     ['eddie', 3],
     ['frankie', 3],
+    ['hollis', 1],
+    ['otto', 3],
+    ['mae', 2],
   ] as const) {
+    const fam = under === 'hollis' || under === 'otto' || under === 'mae' ? 'hollis' : 'rival';
     for (let i = 0; i < n; i++) {
-      const x = makeHood(h, `h${nextId++}`, 'rival', under, under === 'dutch' ? 1 : 0);
+      const x = makeHood(h, `h${nextId++}`, fam, under, under === 'dutch' || under === 'otto' ? 1 : 0);
       x.xp = int(h, 1, 3);
       hoods.push(x);
     }
@@ -553,6 +575,12 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
   rivalBranches.bootlegging = 'eddie';
   rivalBranches.acquisitions = 'frankie';
   rivalBranches.fronts = 'frankie';
+  const hollisBranches = allTo('hollis');
+  hollisBranches.protection = 'otto';
+  hollisBranches.enforcement = 'otto';
+  hollisBranches.acquisitions = 'mae';
+  hollisBranches.fronts = 'mae';
+  hollisBranches.speakeasies = 'mae';
 
   const state: GameState = {
     seed,
@@ -562,13 +590,14 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
     width: WIDTH,
     height: HEIGHT,
     buildings,
-    people: [boss, rboss, dutch, eddie, frankie],
+    people: [boss, rboss, dutch, eddie, frankie, hollis, otto, mae],
     hoods,
     market: [],
     families: {
       player: {
         id: 'player',
         name: 'The Russo Family',
+        short: 'Russo',
         bossId: 'boss',
         cash: 300,
         heat: 0,
@@ -591,6 +620,7 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
       rival: {
         id: 'rival',
         name: 'The Calloway Outfit',
+        short: 'Calloway',
         bossId: 'calloway',
         cash: 1500,
         heat: 15,
@@ -610,6 +640,29 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
         provoked: 0,
         notice: false,
       },
+      hollis: {
+        id: 'hollis',
+        name: 'The Hollis Gang',
+        short: 'Hollis',
+        bossId: 'hollis',
+        cash: 1000,
+        heat: 10,
+        heatLog: [],
+        stances: {},
+        ledger: [],
+        weekEnds: [],
+        actions: 2,
+        actionDebt: 0,
+        branches: hollisBranches,
+        guns: 8,
+        cars: 1,
+        liquor: 10,
+        specialists: [],
+        captain: false,
+        grudge: false,
+        provoked: 0,
+        notice: false,
+      },
     },
     news: [
       {
@@ -623,6 +676,11 @@ export function newGame(seed: number, bossName = 'Nico Russo'): GameState {
         headline: 'CALLOWAY: "THE WARD IS QUIET, AND I LIKE IT QUIET"',
         body: 'Freight man Jim Calloway, whose trucks are rarely inspected, told reporters the east end has "never been more orderly." The west end, he added, "is nobody\'s problem."',
         weight: 6,
+      },
+      {
+        headline: 'DEACON HOLLIS OPENS SECOND LAUNDRY',
+        body: 'Ned Hollis, whose Fourth Ward laundry is said to do "a remarkable trade in shirts with numbers on the collar," opened a second shop this week. Asked about the competition, he said he prays for them.',
+        weight: 5,
       },
     ],
     wire: [],

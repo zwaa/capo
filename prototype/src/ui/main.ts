@@ -109,6 +109,9 @@ import {
   people,
   hood,
   type Who,
+  RIVALS,
+  isRival,
+  outfit,
 } from '../sim/util';
 import { HEAT_SCALE, INCOME_SCALE, MAP_MODES, MOOD_SCALE, WEALTH_SCALE, WardMap, incomeLabel, moodStep, shortfall } from './map';
 import type { Step } from './map';
@@ -117,7 +120,7 @@ import type { MapMode } from './map';
 // ---------------------------------------------------------------- state
 
 type Phase = 'paper' | 'orders' | 'watch' | 'plans' | 'over';
-const SAVE_KEY = 'capo-slice-v17';
+const SAVE_KEY = 'capo-slice-v18';
 /** Milliseconds a day takes to play, by speed. Slow is for watching the crews walk the streets (a week in about 45s); Normal plays a week in about 15s. */
 const SPEEDS = [0, 6000, 2000, 700];
 
@@ -160,6 +163,7 @@ app.innerHTML = `
       <div class="legend">
         <span><i style="background:#e3a23b"></i>Russo</span>
         <span><i style="background:#5f9fb8"></i>Calloway</span>
+        <span><i style="background:#b48ab0"></i>Hollis</span>
         <span class="key" id="map-key"></span>
       </div>
     </div>
@@ -310,7 +314,7 @@ function renderBar(): void {
       <p style="margin-top:8px">Heat on a block brings raids on rackets there, and from ${SLOW_HEAT} slows every job there. See the Heat map.</p></div></div>
     <div class="stat explain" tabindex="0"><b>${owned(s, 'player').length} · ${protectedBy(s, 'player').length}</b><span>Owned · Paying</span>
       <div class="why"><h4>Your piece of the ward</h4><p>${owned(s, 'player').length} buildings owned, ${rackets(s, 'player').length} with a racket, ${protectedBy(s, 'player').length} shops paying protection.</p>
-      <p style="margin-top:6px">Calloway: ${owned(s, 'rival').length} owned, ${rackets(s, 'rival').length} rackets, ${protectedBy(s, 'rival').length} paying.</p>
+      ${RIVALS.map((f) => `<p style="margin-top:6px">${outfit(s, f)}: ${owned(s, f).length} owned, ${rackets(s, f).length} rackets, ${protectedBy(s, f).length} paying.</p>`).join('')}
       <p style="margin-top:6px">Score so far: ${Math.round(score(s, 'player')).toLocaleString('en-US')} (a win needs ${WIN_SCORE.toLocaleString('en-US')}).</p></div></div>
     <div class="stat"><b>${p.actions}</b><span>Meetings</span></div>
     <div class="spacer"></div>
@@ -728,12 +732,19 @@ function tabBody(): string {
     case 'business':
       return `${meetings()}${goods()}`;
     case 'rivals': {
-      const rivals = members(s, 'rival');
-      return `<section>
-      <h3>${esc(s.families.rival.name)}</h3>
-      <p class="hint">Run by Jim Calloway. ${owned(s, 'rival').length} buildings, ${protectedBy(s, 'rival').length} shops paying. ${s.families.rival.notice ? 'He knows who you are.' : "He hasn't noticed you yet."} You only see his people near your shops and crews.</p>
-      ${rivals.map((p) => `<div class="stats"><span style="color:var(--steel)">${esc(label(p))}</span><span>${p.status === 'active' ? (visible(s, p) ? 'in sight' : 'whereabouts unknown') : statusOf(p).toLowerCase()}</span></div>`).join('')}
+      return RIVALS.map((f) => {
+        const fam = s.families[f];
+        return `<section>
+      <h3>${esc(fam.name)}</h3>
+      <p class="hint">Run by ${esc(bossOf(s, f).name)}. ${owned(s, f).length} buildings, ${protectedBy(s, f).length} shops paying. ${fam.notice ? 'He knows who you are.' : "He hasn't noticed you yet."} You only see his people near your shops and crews.</p>
+      ${members(s, f)
+        .map(
+          (p) =>
+            `<div class="stats"><span style="color:var(--${f === 'hollis' ? 'plum' : 'steel'})">${esc(label(p))}</span><span>${p.status === 'active' ? (visible(s, p) ? 'in sight' : 'whereabouts unknown') : statusOf(p).toLowerCase()}</span></div>`,
+        )
+        .join('')}
     </section>`;
+      }).join('');
     }
   }
 }
@@ -823,10 +834,11 @@ function renderWatch(): string {
       run.log
         .slice()
         .reverse()
-        .filter((e) => e.family !== 'rival' || /took|driven|hit|raid|gone over|muscled|new orders|wrecked|taken in/i.test(e.text))
+        .filter((e) => !isRival(e.family) || /took|driven|hit|raid|gone over|muscled|new orders|wrecked|taken in/i.test(e.text))
         .slice(0, 14)
         .map(
-          (e) => `<p class="${e.family ?? 'none'}"><span>d${e.day}</span>${esc(e.family === 'rival' ? `Calloway: ${e.text}` : e.text)}</p>`,
+          (e) =>
+            `<p class="${e.family ?? 'none'}"><span>d${e.day}</span>${esc(isRival(e.family) ? `${outfit(s, e.family!)}: ${e.text}` : e.text)}</p>`,
         )
         .join('') || '<p class="none"><span></span>Quiet so far.</p>'
     }</div></section>`;
@@ -1319,7 +1331,7 @@ const ORDER_VERB: Partial<Record<JobKind, string>> = {
   beat: 'Pay off the beat cops here',
   charity: 'Charity on this block',
   intimidate: 'Put the fear into this block',
-  badmouth: 'Bad-mouth Calloway here',
+  badmouth: 'Bad-mouth the rivals here',
   block: 'Sign up the whole block',
   guard: 'Guard it',
   warn: 'Warn them',
@@ -1373,14 +1385,16 @@ function renderPick(): void {
   pickEl.style.top = `${Math.max(4, Math.min(py + 14, wrap.height - h - 4))}px`;
 }
 
-/** Who a block pays: "6 homes, 2 shops · 3 pay us, 1 pays Calloway, 4 pay nobody". */
+/** Who a block pays: "6 homes, 2 shops · 3 ours, 1 Calloway's, 4 pay nobody". */
 function blockSummary(id: string): string {
   const bs = blockBuildings(s, id);
   const homes = bs.filter(isHome).length;
-  const n = (f: 'player' | 'rival' | null) => bs.filter((b) => holder(b) === f).length;
-  const parts = [n('player') && `${n('player')} ours`, n('rival') && `${n('rival')} Calloway's`, n(null) && `${n(null)} pay nobody`].filter(
-    Boolean,
-  );
+  const n = (f: FamilyId | null) => bs.filter((b) => holder(b) === f).length;
+  const parts = [
+    n('player') && `${n('player')} ours`,
+    ...RIVALS.map((f) => n(f) && `${n(f)} ${outfit(s, f)}'s`),
+    n(null) && `${n(null)} pay nobody`,
+  ].filter(Boolean);
   const free = bs.filter((b) => !holder(b)).reduce((t, b) => t + b.protection, 0);
   return `${homes} homes, ${bs.length - homes} shops<br>${parts.join(' · ')}${free ? `<br>Up for grabs: ${money(free)} a week` : ''}${
     map.mode === 'income' ? blockBooks(bs) : map.mode === 'heat' ? blockHeatWhy(id) : map.mode === 'mood' ? blockMoodWhy(id) : ''
@@ -1403,28 +1417,31 @@ function stanceControl(id: string): string {
 /** On the Mood map: how a block feels about each family, and what moved it since last month began. */
 function blockMoodWhy(id: string): string {
   const us = moodOf(s, 'player', id);
-  const them = moodOf(s, 'rival', id);
   const rows = s.moodLog
     .filter((l) => l.block === id)
     .map(
       (l) =>
-        `<div class="books-row"><span>${esc(l.label)}<small>${l.family === 'player' ? 'Our' : "Calloway's"} ${l.dial}</small></span><em>${signed(l.amount)}</em></div>`,
+        `<div class="books-row"><span>${esc(l.label)}<small>${l.family === 'player' ? 'Our' : `${outfit(s, l.family)}'s`} ${l.dial}</small></span><em>${signed(l.amount)}</em></div>`,
     );
   const doors = blockBuildings(s, id)
     .map(
       (b) =>
-        `<div class="books-row"><span>${esc(b.name)}<small>${esc(cap(feeling(b.feel.player)))}${
-          b.feel.rival.fear || b.feel.rival.goodwill ? `; Calloway ${b.feel.rival.fear}/${b.feel.rival.goodwill}` : ''
-        }</small></span><em><i class="pip" style="background:${moodStep(b.feel.player).colour}"></i>${b.feel.player.fear}/${b.feel.player.goodwill}</em></div>`,
+        `<div class="books-row"><span>${esc(b.name)}<small>${esc(cap(feeling(b.feel.player)))}${RIVALS.filter(
+          (f) => b.feel[f].fear || b.feel[f].goodwill,
+        )
+          .map((f) => `; ${outfit(s, f)} ${b.feel[f].fear}/${b.feel[f].goodwill}`)
+          .join(
+            '',
+          )}</small></span><em><i class="pip" style="background:${moodStep(b.feel.player).colour}"></i>${b.feel.player.fear}/${b.feel.player.goodwill}</em></div>`,
     )
     .join('');
-  return `<div class="books"><b>Us: fear ${us.fear}, goodwill ${us.goodwill} (${esc(moodStep(us).label.toLowerCase())})</b><small>Calloway: fear ${them.fear}, goodwill ${them.goodwill}. The block is the average of its doors.</small><h4 class="sub">Door by door (fear/goodwill)</h4>${doors}<h4 class="sub">This month</h4>${rows.join('') || '<small>Nothing new.</small>'}</div>`;
+  return `<div class="books"><b>Us: fear ${us.fear}, goodwill ${us.goodwill} (${esc(moodStep(us).label.toLowerCase())})</b><small>${RIVALS.map((f) => `${outfit(s, f)}: fear ${moodOf(s, f, id).fear}, goodwill ${moodOf(s, f, id).goodwill}. `).join('')}The block is the average of its doors.</small><h4 class="sub">Door by door (fear/goodwill)</h4>${doors}<h4 class="sub">This month</h4>${rows.join('') || '<small>Nothing new.</small>'}</div>`;
 }
 
 /** On the Heat map: how hot a block is, and what moved it since last month began. */
 function blockHeatWhy(id: string): string {
   const h = s.blockHeat[id] ?? 0;
-  const who = (f: FamilyId | null) => (f === 'player' ? 'us' : f === 'rival' ? 'Calloway' : '');
+  const who = (f: FamilyId | null) => (f === 'player' ? 'us' : f ? outfit(s, f) : '');
   const rows = s.blockHeatLog
     .filter((l) => l.block === id)
     .map(
@@ -1516,8 +1533,8 @@ const LEVELS: [JobKind, string][] = [
   ['hit', 'Hit'],
 ];
 const WHO_HEAD: Record<Who, string> = {
-  rival: "Calloway's people",
-  rivalHood: "Calloway's people",
+  rival: 'The other outfits',
+  rivalHood: 'The other outfits',
   figure: 'The police and the press',
   owner: 'Shopkeepers',
   ownLt: 'Our own',
@@ -1534,12 +1551,12 @@ function standing(x: { id: string; who: Who }): { why: string; score: number } {
       const n = m(`trouble:${x.id}`);
       if (n) return { why: `Moved against our doors ${n === 1 ? 'once' : `${n} times`}.${hurt}`, score: 3 * n };
       return {
-        why: `${p.role === 'boss' ? 'Runs the Calloway Outfit' : "One of Calloway's lieutenants"}.${hurt}`,
+        why: `${p.role === 'boss' ? `Runs ${s.families[p.family].name.replace(/^The /, 'the ')}` : `One of ${outfit(s, p.family)}'s lieutenants`}.${hurt}`,
         score: p.role === 'boss' ? 1 : 0,
       };
     }
     case 'rivalHood':
-      return { why: `In ${first(person(s, hood(s, x.id)!.under)!)}'s crew.${hurt}`, score: 0 };
+      return { why: `In ${first(person(s, hood(s, x.id)!.under)!)}'s crew (${outfit(s, hood(s, x.id)!.family)}).${hurt}`, score: 0 };
     case 'figure': {
       const role = x.id.slice(4);
       if (role === 'patrolman') {
@@ -1563,7 +1580,7 @@ function standing(x: { id: string; who: Who }): { why: string; score: number } {
     }
     case 'owner': {
       const b = building(s, x.id.slice(4))!;
-      const pays = b.protectedBy === 'player' ? 'Pays us' : b.protectedBy === 'rival' ? 'Pays Calloway' : 'Pays nobody';
+      const pays = b.protectedBy === 'player' ? 'Pays us' : b.protectedBy ? `Pays ${outfit(s, b.protectedBy)}` : 'Pays nobody';
       const feels = b.feel.player.fear || b.feel.player.goodwill ? ` ${cap(feeling(b.feel.player))}.` : '';
       if (`grudge:${b.id}` in s.memory) return { why: `${pays}, and holds a grudge.${feels}${hurt}`, score: 3 };
       return { why: `${pays}.${feels}${hurt}`, score: 0 };
@@ -1770,10 +1787,11 @@ function describe(b: Building | null, p: Person | null): string {
   let html = '';
   if (p) {
     const top = p.jobs.find((j) => !j.done && !j.stalled && j.hoods);
-    html += `<b>${esc(label(p))}</b>${p.family === 'rival' ? 'Calloway Outfit' : 'Russo family'} · crew ${p.family === 'player' ? crewSize(s, p) : 'unknown'}${top && p.family === 'player' ? `<br>${esc(jobTitle(s, top))}` : ''}`;
+    html += `<b>${esc(label(p))}</b>${esc(s.families[p.family].name.replace(/^The /, ''))} · crew ${p.family === 'player' ? crewSize(s, p) : 'unknown'}${top && p.family === 'player' ? `<br>${esc(jobTitle(s, top))}` : ''}`;
   }
   if (b && isHome(b)) {
-    const pays = b.protectedBy === 'player' ? 'Pays us protection' : b.protectedBy === 'rival' ? 'Pays Calloway protection' : 'Pays nobody';
+    const pays =
+      b.protectedBy === 'player' ? 'Pays us protection' : b.protectedBy ? `Pays ${outfit(s, b.protectedBy)} protection` : 'Pays nobody';
     html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(b.front)}, ${esc(streetOf(b))}, ${esc(wardName(wardOf(s, b)))}<br>${pays}<br>Protection: ${money(b.protection)} a week<br>${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
@@ -1784,16 +1802,16 @@ function describe(b: Building | null, p: Person | null): string {
     const who =
       b.owner === 'player'
         ? 'Ours'
-        : b.owner === 'rival'
-          ? "Calloway's"
+        : b.owner
+          ? `${outfit(s, b.owner)}'s`
           : b.protectedBy === 'player'
             ? 'Pays us protection'
-            : b.protectedBy === 'rival'
-              ? 'Pays Calloway protection'
+            : b.protectedBy
+              ? `Pays ${outfit(s, b.protectedBy)} protection`
               : 'Independent';
     html += `${html ? '<hr style="border:0;border-top:1px solid #bbb;margin:6px 0">' : ''}<b>${esc(b.name)}</b>${esc(streetOf(b))}<br>${who}<br>
       ${b.racket ? `Back room: ${b.racket}${b.raided ? ' (shut by a raid)' : ''}` : `Could hold a ${b.suits}`}<br>
-      ${b.owner ? '' : `Protection: ${money(b.protection)} a week<br>`}${!b.owner && b.protectedBy !== 'rival' ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
+      ${b.owner ? '' : `Protection: ${money(b.protection)} a week<br>`}${!b.owner && !isRival(b.protectedBy) ? `To buy: ${money(price(b, 'player'))}<br>` : ''}${b.telephone ? 'Telephone line<br>' : ''}${heatLine(b)}`;
     if (holder(b) !== 'player') {
       html += onTurf(s, 'player', b, b.id)
         ? '<span class="turf near">Next to our turf: easier to sign up</span>'

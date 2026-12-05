@@ -19,6 +19,7 @@ import {
   patience,
   protectedBy,
   WEEKS,
+  RIVALS,
 } from './util';
 
 /** Months of history kept for trends. */
@@ -46,7 +47,7 @@ export function summarise(s: GameState, happened: Notice[]): MonthSummary {
     net: p.ledger.reduce((n, l) => n + l.amount, 0),
     income: p.ledger.filter((l) => l.amount > 0).reduce((n, l) => n + l.amount, 0),
     holds: owned(s, 'player').length + protectedBy(s, 'player').length,
-    rivalHolds: owned(s, 'rival').length + protectedBy(s, 'rival').length,
+    rivalHolds: RIVALS.reduce((n, f) => n + owned(s, f).length + protectedBy(s, f).length, 0),
     hq: p.heat,
     took,
     heat: { ...s.blockHeat },
@@ -64,7 +65,7 @@ export function brief(s: GameState, happened: Notice[]): Briefing {
 
   const facts = [
     `Net for the month: ${dollars(now.net)}${last ? ` (last month ${dollars(last.net)})` : ''}. Money in: ${dollars(now.income)}.`,
-    `We hold ${now.holds} places${change(now.holds, last?.holds)}; Calloway holds ${now.rivalHolds}${change(now.rivalHolds, last?.rivalHolds)}.`,
+    `We hold ${now.holds} places${change(now.holds, last?.holds)}; the rivals hold ${now.rivalHolds}${change(now.rivalHolds, last?.rivalHolds)}.`,
     `HQ heat ${now.hq}${change(now.hq, last?.hq)}.`,
   ];
   const ours = allBlocks(s).filter((id) => blockBuildings(s, id).some((b) => holder(b) === 'player'));

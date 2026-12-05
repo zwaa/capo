@@ -34,7 +34,7 @@ import {
   stepDay,
 } from '../src/sim/engine';
 import { brief } from '../src/sim/brief';
-import { LESSONS } from '../src/sim/lessons';
+import { LESSONS, advanceLessons } from '../src/sim/lessons';
 import { blankJob, freshMarket, isLot } from '../src/sim/setup';
 import type { GameState } from '../src/sim/types';
 import {
@@ -69,6 +69,9 @@ import {
   WEEKS,
   LEGIT_TRADE,
   atOrders,
+  holder,
+  isHome,
+  wardOf,
 } from '../src/sim/util';
 
 /** One day, carrying straight on at a week's end (orders unchanged). */
@@ -851,6 +854,52 @@ describe('a slow burn', () => {
       planFamily(s, 'rival');
     }
     expect(takeovers()).toBeGreaterThan(0);
+  });
+});
+
+describe('two rival families', () => {
+  it('Calloway holds the Second Ward and Hollis the Fourth, each with an outfit', () => {
+    const s = createGame(5);
+    for (const [f, ward] of [
+      ['rival', 1],
+      ['hollis', 3],
+    ] as const) {
+      const hq = s.buildings.find((b) => b.owner === f && b.telephone)!;
+      expect(wardOf(s, hq)).toBe(ward);
+      expect(s.buildings.filter((b) => holder(b) === f).length).toBeGreaterThan(6);
+      expect(lieutenants(s, f).length).toBeGreaterThanOrEqual(2);
+      expect(s.hoods.filter((h) => h.family === f).length).toBeGreaterThan(4);
+    }
+    // Homes on a rival's doorstep pay that rival, not the other one.
+    for (const b of s.buildings.filter((x) => x.kind === 'home' && x.protectedBy))
+      expect(s.buildings.some((x) => !isHome(x) && holder(x) === b.protectedBy && dist(x, b) <= 1)).toBe(true);
+  });
+  it('Hollis notices us once we work his doorstep, and Calloway does not', () => {
+    const s = createGame(5, undefined, false);
+    const his = s.buildings.filter((b) => holder(b) === 'hollis');
+    const near = s.buildings.filter((b) => !holder(b) && his.some((x) => dist(x, b) <= 2)).slice(0, 3);
+    expect(near).toHaveLength(3);
+    advanceLessons(s);
+    expect(s.families.hollis.notice).toBe(false);
+    for (const b of near) b.protectedBy = 'player';
+    advanceLessons(s);
+    expect(s.families.hollis.notice).toBe(true);
+    expect(s.families.rival.notice).toBe(false);
+  });
+  it('leaning on a Hollis door angers Hollis, not Calloway', () => {
+    const s = createGame(6, undefined, false);
+    const door = s.buildings.find((b) => b.kind === 'shop' && b.protectedBy === 'hollis' && !b.owner)!;
+    const boss = bossOf(s, 'player');
+    // Move the boss in next door so the sign-up starts at once.
+    boss.homeX = boss.x = door.x;
+    boss.homeY = boss.y = door.y;
+    addJob(s, boss.id, 'signup', door.id);
+    startMonth(s);
+    let n = 0;
+    while (!s.families.hollis.notice && step(s) !== 'done' && n++ < 200) if (s.run!.queue.length) s.run!.queue = [];
+    expect(s.families.hollis.notice).toBe(true);
+    expect(s.families.rival.notice).toBe(false);
+    expect(s.families.rival.provoked).toBe(0);
   });
 });
 

@@ -11,6 +11,7 @@
   --lamp-deep: #8a5a14;
   --steel: #5f9fb8; /* Calloway's cold blue */
   --steel-deep: #24495a;
+  --plum: #b48ab0; /* Hollis's faded purple */
   --blood: #c4473a; /* danger, losses */
   --paper: #ebe4d3; /* newsprint and telegrams */
   --paper-ink: #1d1a15;
@@ -1256,6 +1257,9 @@ h4.sub {
 }
 .ticker p.rival {
   color: #9cc3d3;
+}
+.ticker p.hollis {
+  color: #cfb0cc;
 }
 .ticker p.none {
   color: var(--dim);

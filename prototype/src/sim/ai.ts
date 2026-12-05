@@ -1,4 +1,4 @@
-// Family AI. Calloway uses it every month; the autoplay script uses it for the
+// Family AI. The rival families use it every week; the autoplay script uses it for the
 // Russo side too. It builds ranked job lists in the same format the player
 // does, and only targets what its people could know about.
 
@@ -20,7 +20,8 @@ import {
   has,
   hoodPrice,
   members,
-  other,
+  foesOf,
+  isRival,
   owned,
   price,
   protectedBy,
@@ -61,8 +62,10 @@ const CHARITY_FROM = 2000;
 
 export function planFamily(s: GameState, f: FamilyId): void {
   const fam = s.families[f];
-  const foe = other(f);
-  const aggressive = f === 'rival' ? fam.notice : s.families.rival.notice;
+  const foes = foesOf(f);
+  // A rival turns on us once it has noticed us; our side (on autopilot) once any rival has.
+  const aggressive = isRival(f) ? fam.notice : foes.some((x) => s.families[x].notice);
+  const rival = isRival(f);
   const id = () => `j${s.nextId++}`;
   // Planning again at a week's end: monthly odds become weekly ones, so four weeks add up to the old month.
   const weekly = !!s.run?.paused;
@@ -126,11 +129,13 @@ export function planFamily(s: GameState, f: FamilyId): void {
     .sort((a, b) => ours(b) - ours(a))[0];
   if (cold && fam.cash > CHARITY_FROM) oneOff('charity', cold);
   // Protection: sign up the nearest free shop; once at war, muscle in on theirs.
-  // Before the war, Calloway keeps to the east end of the ward.
-  const inReach = (b: { x: number }) => aggressive || f === 'player' || b.x >= s.width / 2;
+  // Before the war, a rival keeps to its own end of the city: nearer its HQ than our boss's room.
+  const hqAt = owned(s, f)[0] ?? home;
+  const ourBoss = person(s, s.families.player.bossId)!;
+  const inReach = (b: { x: number; y: number }) => aggressive || !rival || dist(b, hqAt) <= dist(b, { x: ourBoss.homeX, y: ourBoss.homeY });
   const free = near(s.buildings.filter((b) => !isHome(b) && b.owner === null && b.protectedBy === null && inReach(b)));
   // An established outfit expands at its own pace: Calloway plans new sign-ups once a month, not every week.
-  const expand = !(weekly && f === 'rival');
+  const expand = !(weekly && rival);
   if (expand)
     for (const b of free.slice(0, 2)) if (dist(b, home) <= 7) oneOff('signup', b.id, home.traits.includes('hothead') ? 'loud' : 'firm', 2);
   // Homes come a block at a time: the nearest block with the most doors that pay nobody.
@@ -143,7 +148,7 @@ export function planFamily(s: GameState, f: FamilyId): void {
   if (aggressive) {
     const r = runner(s, f, 'protection');
     const truce = (b: { x: number; y: number }) => !!s.truce && blockId(b) === s.truce.block;
-    for (const b of near(protectedBy(s, foe).filter((x) => !truce(x))).slice(0, weekly ? 1 : LEANS_PER_MONTH)) {
+    for (const b of near(foes.flatMap((x) => protectedBy(s, x)).filter((x) => !truce(x))).slice(0, weekly ? 1 : LEANS_PER_MONTH)) {
       if (
         (weekly ? chance(s, odds(fam.provoked > 0 ? PROVOKED_LEAN : LEAN_CHANCE)) : fam.provoked > 0 || chance(s, LEAN_CHANCE)) &&
         !r.jobs.some((j) => j.target === b.id)
@@ -155,17 +160,17 @@ export function planFamily(s: GameState, f: FamilyId): void {
   // Property: buy when there's money; take by force once at war.
   const acq = runner(s, f, 'acquisitions');
   // An established outfit buys slowly; the newcomer buys whenever it can.
-  const cap = f === 'rival' ? (fam.notice ? 8 : 5) : 99;
-  const margin = f === 'rival' ? 800 : 250;
+  const cap = rival ? (fam.notice ? 8 : 5) : 99;
+  const margin = rival ? 800 : 250;
   const forSale = near(
-    s.buildings.filter((b) => b.owner === null && b.protectedBy !== foe && inReach(b) && fam.cash > price(b, f) + margin),
+    s.buildings.filter((b) => b.owner === null && !foes.includes(b.protectedBy!) && inReach(b) && fam.cash > price(b, f) + margin),
     acq,
   );
   if (forSale[0] && owned(s, f).length < cap && (f === 'player' || chance(s, odds(0.25)))) oneOff('buy', forSale[0].id);
   // Real violence only while provoked: after we hurt his people or took or wrecked his property.
-  if (fam.provoked >= TAKEOVER_ANGER && f === 'rival' && fam.cash > 1200 && chance(s, odds(0.35))) {
+  if (fam.provoked >= TAKEOVER_ANGER && rival && fam.cash > 1200 && chance(s, odds(0.35))) {
     const prize = near(
-      owned(s, foe).filter((x) => !s.truce || blockId(x) !== s.truce.block),
+      foes.flatMap((x) => owned(s, x)).filter((x) => !s.truce || blockId(x) !== s.truce.block),
       acq,
     )[0];
     if (prize) oneOff('takeover', prize.id, 'loud');
@@ -177,18 +182,19 @@ export function planFamily(s: GameState, f: FamilyId): void {
 
   // Enforcement: guard the best place if the enemy is close; settle grudges.
   const enf = runner(s, f, 'enforcement');
+  const enemies = foes.flatMap((x) => active(s, x));
   const prized = owned(s, f)
     .filter((b) => b.racket)
-    .sort((a, b) => Math.min(...active(s, foe).map((p) => dist(p, a)), 99) - Math.min(...active(s, foe).map((p) => dist(p, b)), 99))[0];
+    .sort((a, b) => Math.min(...enemies.map((p) => dist(p, a)), 99) - Math.min(...enemies.map((p) => dist(p, b)), 99))[0];
   if (aggressive && prized && !enf.jobs.some((j) => j.kind === 'guard')) enf.jobs.push(blankJob(id(), 'guard', prized.id));
   if (fam.grudge) {
-    const victim = targets(s, f, 'hit').find((x) => person(s, x.id)?.family === foe);
+    const victim = targets(s, f, 'hit').find((x) => foes.includes(person(s, x.id)?.family as FamilyId));
     if (victim) oneOff('hit', victim.id, 'loud');
     // One hit settles a grudge, however often we plan.
     fam.grudge = false;
-  } else if (f === 'rival' && fam.provoked >= 1 && chance(s, odds(ROUGH_CHANCE))) {
+  } else if (rival && fam.provoked >= 1 && chance(s, odds(ROUGH_CHANCE))) {
     // Provoked but not at war: beat the man who runs their collections, as a message.
-    const collector = runner(s, foe, 'protection');
+    const collector = runner(s, 'player', 'protection');
     if (collector.status === 'active' && targets(s, f, 'rough').some((x) => x.id === collector.id)) oneOff('rough', collector.id);
   }
 
@@ -234,13 +240,13 @@ export function planFamily(s: GameState, f: FamilyId): void {
     ...new Set(
       members(s, f)
         .flatMap((p) => p.jobs)
-        .filter((j) => j.kind === 'signup' && !j.done && building(s, j.target)?.protectedBy === foe)
+        .filter((j) => j.kind === 'signup' && !j.done && foes.includes(building(s, j.target)?.protectedBy as FamilyId))
         .map((j) => blockId(building(s, j.target)!)),
     ),
   ];
   const scare = contested.find((bid) => moodOf(s, f, bid).fear < 30);
   if (scare) oneOff('intimidate', scare);
-  const sour = contested.find((bid) => moodOf(s, foe, bid).goodwill >= 15);
+  const sour = contested.find((bid) => foes.some((x) => moodOf(s, x, bid).goodwill >= 15));
   if (sour) oneOff('badmouth', sour);
 
   for (const p of members(s, f)) p.idle = branchesOf(s, p).includes('protection') ? 'canvass' : 'patrol';
