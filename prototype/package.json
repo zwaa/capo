@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "sim": "CAPO_AUTOPLAY=1 vite-node scripts/autoplay.ts --",
+    "jobtime": "CAPO_JOBTIME=1 vite-node scripts/jobtime.ts --",
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

@@ -14,7 +14,11 @@ import {
   startMonth,
   startWeek,
   stepDay,
+  stepHour,
   transferHoods,
+  score,
+  WIN_SCORE,
+  DRAW_SCORE,
 } from '../src/sim/engine';
 import { currentLesson } from '../src/sim/lessons';
 import { rand } from '../src/sim/rng';
@@ -80,7 +84,8 @@ const familyGap = (s: GameState) =>
     .filter((p) => p.status === 'active')
     .reduce((n, p) => n + gapOf(s, p), 0);
 
-export function autoplay(seed: number, verbose = false, random = false, lessons = true): GameState {
+/** Play a seeded game on autopilot. `onHour`, if given, sees the game after every hour played (for reports such as jobtime). */
+export function autoplay(seed: number, verbose = false, random = false, lessons = true, onHour?: (s: GameState) => void): GameState {
   const s = createGame(seed, undefined, lessons);
   const pick = { rng: seed ^ 0x5eed };
   const prefs = [
@@ -110,7 +115,8 @@ export function autoplay(seed: number, verbose = false, random = false, lessons 
     manage(s);
     startMonth(s);
     for (;;) {
-      const r = stepDay(s);
+      const r = onHour ? stepHour(s) : stepDay(s);
+      onHour?.(s);
       if (r === 'done') break;
       if (r === 'week') {
         manage(s);
@@ -150,11 +156,20 @@ if (process.env.CAPO_AUTOPLAY) {
   const games = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 200);
   const tally = { win: 0, loss: 0, draw: 0, none: 0 };
   let lessonsDone = 0;
+  const scores: number[] = [];
   for (let i = 1; i <= games; i++) {
     const s = autoplay(i, games === 1, !!process.env.CAPO_RANDOM, !process.env.CAPO_NOLESSONS);
     tally[s.over?.result ?? 'none']++;
     lessonsDone += s.lessons.index;
+    // Games that ended early (a rival wiped out, or debts) aren't judged on the score.
+    if (s.month >= s.lastMonth) scores.push(Math.round(score(s, 'player')));
     if (games === 1) console.log(s.over);
   }
   console.log(tally, { avgLessonsDone: (lessonsDone / games).toFixed(1) });
+  if (process.argv.includes('--scores')) {
+    // The score lines sit at the autopilot's 30th (draw) and 70th (win) percentiles: see docs/TUNING.md.
+    scores.sort((a, b) => a - b);
+    const pct = (p: number) => scores[Math.floor((p / 100) * (scores.length - 1))];
+    console.log({ judged: scores.length, p30: pct(30), p70: pct(70), DRAW_SCORE, WIN_SCORE });
+  }
 }

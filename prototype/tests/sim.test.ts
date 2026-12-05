@@ -26,7 +26,6 @@ import {
   moveHood,
   moveJob,
   needFor,
-  OFF_TURF_DAYS,
   ordersFor,
   purchase,
   reach,
@@ -78,6 +77,7 @@ import {
   isBridge,
   wardOf,
   patience,
+  OFF_TURF_DAYS,
 } from '../src/sim/util';
 
 /** One day, carrying straight on at a week's end (orders unchanged). */

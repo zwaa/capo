@@ -36,6 +36,15 @@ import {
   HOURS,
   pace,
   travelDays,
+  SKILL_STEP,
+  QUIET_DAYS,
+  LOUD_DAYS,
+  OFF_TURF_DAYS,
+  HOT_DAYS,
+  CAUTIOUS_DAYS,
+  HOME_DOOR_DAYS,
+  SHOP_DOOR_DAYS,
+  RUNNER_DAYS,
   WEEKS,
   CAPTAIN_MIN,
   CAPTAIN_COST,
@@ -158,9 +167,8 @@ import {
 // ---------------------------------------------------------------- small helpers
 
 const HEAT: Record<Posture, number> = { quiet: 1, firm: 4, loud: 9 };
-/** Sign-up odds next to (or away from) our turf, and the extra days a job takes off it. */
+/** Sign-up odds next to (or away from) our turf (the extra days a job takes off it are OFF_TURF_DAYS in util). */
 export const TURF_BONUS = 0.15;
-export const OFF_TURF_DAYS = 2;
 /** Past its patience, an uncollected door gives up with this chance each week. */
 const DROP_ODDS = 0.16;
 /** What a lieutenant asks for when they want a bigger cut, a week. */
@@ -1006,15 +1014,17 @@ function workDays(s: GameState, p: Person, j: Job): number {
     const door = nextDoor(s, j);
     return door ? doorDays(s, p, j, door) : 1;
   }
-  const adj = j.posture === 'quiet' ? 1 : j.posture === 'loud' ? -1 : 0;
   // Working off your own turf takes longer: nobody knows you there.
   const t = building(s, j.target);
-  const away = (j.kind === 'signup' || j.kind === 'takeover') && t && !onTurf(s, p.family, t, t.id) ? OFF_TURF_DAYS : 0;
-  const hot = j.target && heatAt(s, targetPos(s, j)) >= SLOW_HEAT ? 1 : 0;
-  return Math.max(
-    1,
-    info.work - Math.floor((squadStat(s, j) - 5) / 2) + adj + away + hot + (info.risky && p.traits.includes('cautious') ? 2 : 0),
-  );
+  const away = (j.kind === 'signup' || j.kind === 'takeover') && !!t && !onTurf(s, p.family, t, t.id);
+  const hot = !!j.target && heatAt(s, targetPos(s, j)) >= SLOW_HEAT;
+  return adjustDays(s, j, info.work, away, hot) + (info.risky && p.traits.includes('cautious') ? CAUTIOUS_DAYS : 0);
+}
+
+/** A base number of work days, adjusted for the squad's skill, the approach, being off our turf and a hot block (the knobs are in util). */
+function adjustDays(s: GameState, j: Job, base: number, away: boolean, hot: boolean): number {
+  const posture = j.posture === 'quiet' ? QUIET_DAYS : j.posture === 'loud' ? LOUD_DAYS : 0;
+  return Math.max(1, base - Math.floor((squadStat(s, j) - 5) / SKILL_STEP) + posture + (away ? OFF_TURF_DAYS : 0) + (hot ? HOT_DAYS : 0));
 }
 
 export interface JobPlan {
@@ -1160,10 +1170,7 @@ function nextDoor(s: GameState, j: Job): Building | null {
 
 /** Days at one door of a block job: a home is a quick chat, a shop takes longer. */
 function doorDays(s: GameState, p: Person, j: Job, b: Building): number {
-  const adj = j.posture === 'quiet' ? 1 : j.posture === 'loud' ? -1 : 0;
-  const away = onTurf(s, p.family, b, b.id) ? 0 : OFF_TURF_DAYS;
-  const hot = heatAt(s, b) >= SLOW_HEAT ? 1 : 0;
-  return Math.max(1, (isHome(b) ? 1 : 3) - Math.floor((squadStat(s, j) - 5) / 2) + adj + away + hot);
+  return adjustDays(s, j, isHome(b) ? HOME_DOOR_DAYS : SHOP_DOOR_DAYS, !onTurf(s, p.family, b, b.id), heatAt(s, b) >= SLOW_HEAT);
 }
 
 /** The chance a shopkeeper (or a tenant) says yes. */
@@ -2939,7 +2946,7 @@ export function reach(s: GameState, id: string): Reach {
   const phone = s.buildings.find((b) => b.telephone && b.owner === p.family && b.x === p.x && b.y === p.y);
   if (phone) return { kind: 'phone', days: 0, text: `At ${phone.name}, which has a telephone: orders arrive now` };
   const boss = bossOf(s, p.family);
-  const days = 1 + Math.ceil(travelDays(s, p.family, p, boss));
+  const days = RUNNER_DAYS + Math.ceil(travelDays(s, p.family, p, boss));
   return { kind: 'runner', days, text: `Out on the street: a runner reaches them in ${days} days` };
 }
 
